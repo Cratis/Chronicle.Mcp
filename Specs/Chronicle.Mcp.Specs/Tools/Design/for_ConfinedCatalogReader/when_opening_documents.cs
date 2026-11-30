@@ -70,10 +70,12 @@ public class when_opening_documents : Specification
         using var anchor = LinuxCatalogInterop.OpenAnchor(flags);
         using var root = LinuxCatalogInterop.OpenRoot(flags, anchor!, _root[1..]);
         using var document = LinuxCatalogInterop.OpenDocument(flags, root!, "model.play").Handle;
-        LinuxCatalogInterop.TryGetRegularSize(document!, out var size).ShouldBeTrue();
+        var metadata = LinuxCatalogInterop.InspectDocument(document!)!.Value;
+        using var readable = LinuxCatalogInterop.ReopenDocument(document!, metadata.Identity);
+        readable.ShouldNotBeNull();
         using (var writer = File.OpenWrite(Path.Combine(_root, "model.play"))) writer.SetLength(changedLength);
 
-        ConfinedCatalogReader.ReadContents(document!, (int)size, Cancellation).ShouldBeNull();
+        ConfinedCatalogReader.ReadContents(readable!, (int)metadata.Size, Cancellation).ShouldBeNull();
     }
 
     [Fact(Skip = LinuxCatalogPlatform.RequiresLinux, SkipType = typeof(LinuxCatalogPlatform), SkipUnless = nameof(LinuxCatalogPlatform.SupportsCatalog))]

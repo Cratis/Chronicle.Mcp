@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Chronicle.Mcp.Connection;
 using Microsoft.Win32.SafeHandles;
 
 namespace Cratis.Chronicle.Mcp.Tools.Design.Conformance;
@@ -10,7 +11,11 @@ namespace Cratis.Chronicle.Mcp.Tools.Design.Conformance;
 /// </summary>
 /// <param name="flags">The native open options for this host.</param>
 /// <param name="root">The owned handle for the pinned directory.</param>
-internal sealed class ConfinedCatalogReader(LinuxCatalogInterop.OpenFlags flags, SafeFileHandle root) : IDisposable
+/// <param name="reopen">An optional observation seam for the verified read open.</param>
+internal sealed class ConfinedCatalogReader(
+    LinuxCatalogInterop.OpenFlags flags,
+    SafeFileHandle root,
+    Func<SafeFileHandle, FileIdentity, SafeFileHandle?>? reopen = null) : IDisposable
 {
     /// <inheritdoc/>
     public void Dispose() => root.Dispose();
@@ -36,7 +41,7 @@ internal sealed class ConfinedCatalogReader(LinuxCatalogInterop.OpenFlags flags,
         return null;
     }
 
-    /// <summary>Opens and validates the entire relative path, then reads from that same descriptor.</summary>
+    /// <summary>Pins and validates the entire relative path before reopening its inode for reading.</summary>
     /// <param name="path">The relative document path.</param>
     /// <param name="budget">The remaining aggregate byte budget.</param>
     /// <param name="cancellationToken">The caller's cancellation token.</param>
@@ -45,10 +50,21 @@ internal sealed class ConfinedCatalogReader(LinuxCatalogInterop.OpenFlags flags,
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!CatalogPaths.TryDocument(path, out _)) return (null, false);
-        var (handle, _) = LinuxCatalogInterop.OpenDocument(flags, root, path);
-        using var document = handle;
-        if (document is null || !LinuxCatalogInterop.TryGetRegularSize(document, out var size)) return (null, false);
-        if (size > (ulong)budget) return (null, true);
-        return (ReadContents(document, (int)size, cancellationToken), false);
+        using var document = LinuxCatalogInterop.OpenDocument(flags, root, path).Handle;
+        if (document is null) return (null, false);
+        try
+        {
+            if (LinuxCatalogInterop.InspectDocument(document) is not { } metadata) return (null, false);
+            if (budget < 0 || metadata.Size > (ulong)budget) return (null, true);
+            cancellationToken.ThrowIfCancellationRequested();
+            using var readable = reopen is null
+                ? LinuxCatalogInterop.ReopenDocument(document, metadata.Identity)
+                : reopen(document, metadata.Identity);
+            return readable is null ? (null, false) : (ReadContents(readable, (int)metadata.Size, cancellationToken), false);
+        }
+        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return (null, false);
+        }
     }
 }
