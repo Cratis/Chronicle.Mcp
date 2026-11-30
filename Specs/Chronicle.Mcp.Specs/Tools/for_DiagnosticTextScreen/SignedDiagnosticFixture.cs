@@ -13,9 +13,9 @@ internal static class SignedDiagnosticFixture
     internal static string Value => string.Concat("not", "-usable");
 
     internal static string Url(string queryPrefix, string name, string suffix, string? value = null) =>
-        string.Concat(Host, queryPrefix, name, suffix, "=", value ?? Value);
+        $"{Host}{queryPrefix}{name}{suffix}={value ?? Value}";
 
-    internal static string LongMessage() => string.Concat(MessagePrefix, new string('m', 2048), " (", Url("?", "s", "ig"), ").");
+    internal static string LongMessage() => $"{MessagePrefix}{new string('m', 2048)} ({Url("?", "s", "ig")}).";
 
-    internal static string LongStack() => string.Concat(StackPrefix, new string('s', 8192), "\n    at [", Url("?mode=fixture&amp;", "x-goog-", "signature"), "]");
+    internal static string LongStack() => $"{StackPrefix}{new string('s', 8192)}\n    at [{Url("?mode=fixture&amp;", "x-goog-", "signature")}]";
 }

@@ -21,6 +21,8 @@ internal sealed partial class DiagnosticTextScreen
         "sharedaccesssignature", "credential", "credentials", "authorization", "cookie"
     ];
 
+    static readonly string[] _signatureKeys = ["sig", "signature", "x-amz-signature", "x-goog-signature"];
+
     /// <summary>
     /// Gets whether any text screened by this instance was withheld.
     /// </summary>
@@ -105,8 +107,17 @@ internal sealed partial class DiagnosticTextScreen
             decoded[length++] = char.ToLowerInvariant(character);
         }
 
-        ReadOnlySpan<char> key = decoded[..length];
-        return key is "sig" or "signature" or "x-amz-signature" or "x-goog-signature";
+        return MatchesSignatureKey(decoded[..length]);
+    }
+
+    static bool MatchesSignatureKey(ReadOnlySpan<char> key)
+    {
+        foreach (var signatureKey in _signatureKeys)
+        {
+            if (key.Equals(signatureKey, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
     }
 
     static bool TryReadAscii(ref ReadOnlySpan<char> input, out char character)

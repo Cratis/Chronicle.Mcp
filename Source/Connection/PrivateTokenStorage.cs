@@ -17,6 +17,19 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
     const int PrivateMode = 0x180;
     const int MaxAttempts = 4;
 
+    /// <summary>The result of one attempt to read the cache.</summary>
+    enum ReadOutcome
+    {
+        /// <summary>The record was read or safely treated as a miss.</summary>
+        Safe = 0,
+
+        /// <summary>Storage could not be verified.</summary>
+        Unsafe = 1,
+
+        /// <summary>A writer replaced the entry during verification.</summary>
+        Replaced = 2
+    }
+
     /// <inheritdoc/>
     public void Dispose() => directory.Dispose();
 
@@ -165,18 +178,5 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
         }
 
         return (null, null, false);
-    }
-
-    /// <summary>The result of one attempt to read the cache.</summary>
-    enum ReadOutcome
-    {
-        /// <summary>The record was read or safely treated as a miss.</summary>
-        Safe,
-
-        /// <summary>Storage could not be verified.</summary>
-        Unsafe,
-
-        /// <summary>A writer replaced the entry during verification.</summary>
-        Replaced
     }
 }

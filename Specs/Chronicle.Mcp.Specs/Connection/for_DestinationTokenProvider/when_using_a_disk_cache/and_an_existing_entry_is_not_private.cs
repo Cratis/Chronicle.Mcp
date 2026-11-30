@@ -12,6 +12,7 @@ public class and_an_existing_entry_is_not_private : given.a_token_provider
 
     async Task Because()
     {
+        var cancellation = TestContext.Current.CancellationToken;
         _outcomes = new string[6];
         _unchanged = new bool[6];
         for (var variant = 0; variant < _outcomes.Length; variant++)
@@ -27,16 +28,18 @@ public class and_an_existing_entry_is_not_private : given.a_token_provider
                 File.SetUnixFileMode(leaf, DirectoryMode);
             }
 
-            var original = "unchanged fixture";
-            File.WriteAllText(sentinel, original);
+            const string original = "unchanged fixture";
+            await File.WriteAllTextAsync(sentinel, original, cancellation);
             if (OperatingSystem.IsLinux()) File.SetUnixFileMode(sentinel, FileMode);
             Arrange(variant, path, leaf, sentinel, original);
             using var provider = new DestinationTokenProvider(_inner, Destination, () => PrivateTokenStorage.TryOpen(path, home, _directory));
             var get = await provider.GetAccessToken();
             using var refresher = new DestinationTokenProvider(_inner, Destination, () => PrivateTokenStorage.TryOpen(path, home, _directory));
             var refresh = await refresher.Refresh();
-            _outcomes[variant] = string.Concat(get, "/", refresh);
-            _unchanged[variant] = File.ReadAllText(sentinel) == original && (variant == 4 ? Directory.Exists(path) : File.ReadAllText(path) == original);
+            _outcomes[variant] = $"{get}/{refresh}";
+            var sentinelContents = await File.ReadAllTextAsync(sentinel, cancellation);
+            var entryUnchanged = variant == 4 ? Directory.Exists(path) : await File.ReadAllTextAsync(path, cancellation) == original;
+            _unchanged[variant] = sentinelContents == original && entryUnchanged;
         }
     }
 
