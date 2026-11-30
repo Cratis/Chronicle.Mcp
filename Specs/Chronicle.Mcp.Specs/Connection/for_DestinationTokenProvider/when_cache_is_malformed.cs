@@ -5,8 +5,8 @@ namespace Cratis.Chronicle.Mcp.Connection.for_DestinationTokenProvider;
 
 public class when_cache_is_malformed : given.a_token_provider
 {
-    void Establish() => File.WriteAllText(_cachePath, "not-json");
+    void Establish() => WriteFixture("not-json");
     async Task Because() => _result = await _provider.GetAccessToken();
 
-    [Fact] void should_authenticate_instead_of_reusing_the_cache() => _result.ShouldEqual("fresh-token");
+    [Fact(Skip = CachePlatform.RequiresLinux, SkipType = typeof(CachePlatform), SkipUnless = nameof(CachePlatform.IsSupported))] void should_authenticate_instead_of_reusing_the_cache() => _result.ShouldEqual("fresh-token");
 }

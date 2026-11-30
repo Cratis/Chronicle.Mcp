@@ -9,12 +9,33 @@ namespace Cratis.Chronicle.Mcp.Connection;
 /// <summary>
 /// Caches tokens only for their recorded destination, never reading CLI-owned token files.
 /// </summary>
-/// <param name="innerProvider">The provider authenticating against the configured destination.</param>
-/// <param name="cachePath">The MCP-owned cache file path.</param>
-/// <param name="destination">The normalized destination.</param>
-public sealed class DestinationTokenProvider(ITokenProvider innerProvider, string cachePath, string destination) : ITokenProvider, IDisposable
+public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
 {
     readonly SemaphoreSlim _lock = new(1, 1);
+    readonly ITokenProvider _innerProvider;
+    readonly string _destination;
+    readonly Func<PrivateTokenStorage?> _openStorage;
+    bool _storageUnavailable;
+
+    /// <summary>Initializes a destination-bound provider with optional private storage.</summary>
+    /// <param name="innerProvider">The provider authenticating against the configured destination.</param>
+    /// <param name="cachePath">The MCP-owned cache file path.</param>
+    /// <param name="destination">The normalized destination.</param>
+    public DestinationTokenProvider(ITokenProvider innerProvider, string cachePath, string destination)
+        : this(innerProvider, destination, () => OpenPrivateStorage(cachePath))
+    {
+    }
+
+    /// <summary>Initializes a provider with a scoped storage capability.</summary>
+    /// <param name="innerProvider">The provider authenticating against the configured destination.</param>
+    /// <param name="destination">The normalized destination.</param>
+    /// <param name="openStorage">Opens private storage or reports that it is unavailable.</param>
+    internal DestinationTokenProvider(ITokenProvider innerProvider, string destination, Func<PrivateTokenStorage?> openStorage)
+    {
+        _innerProvider = innerProvider;
+        _destination = destination;
+        _openStorage = openStorage;
+    }
 
     /// <inheritdoc/>
     public Task<string?> GetAccessToken(CancellationToken cancellationToken = default) => GetToken(refresh: false, cancellationToken);
@@ -26,28 +47,36 @@ public sealed class DestinationTokenProvider(ITokenProvider innerProvider, strin
     public void Dispose()
     {
         _lock.Dispose();
-        if (innerProvider is IDisposable disposable)
+        if (_innerProvider is IDisposable disposable)
         {
             disposable.Dispose();
         }
     }
+
+    static PrivateTokenStorage? OpenPrivateStorage(string cachePath) => LinuxFileHandles.IsSupported
+        ? PrivateTokenStorage.TryOpen(cachePath, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
+        : null;
+
+    static bool IsStorageFailure(Exception exception) => exception is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException;
 
     async Task<string?> GetToken(bool refresh, CancellationToken cancellationToken)
     {
         await _lock.WaitAsync(cancellationToken);
         try
         {
-            if (!refresh)
+            using var storage = UseStorage(_openStorage);
+            if (storage is null) _storageUnavailable = true;
+            if (storage is not null && ResolveCachedToken(storage, refresh) is { } cached) return cached;
+
+            var token = refresh
+                ? await _innerProvider.Refresh(cancellationToken)
+                : await _innerProvider.GetAccessToken(cancellationToken);
+            if (storage is not null && token is not null)
             {
-                return ReadCache() ?? await AcquireToken(refresh: false, cancellationToken);
+                WriteCache(storage, token);
             }
 
-            if (File.Exists(cachePath))
-            {
-                File.Delete(cachePath);
-            }
-
-            return await AcquireToken(refresh: true, cancellationToken);
+            return token;
         }
         finally
         {
@@ -55,50 +84,53 @@ public sealed class DestinationTokenProvider(ITokenProvider innerProvider, strin
         }
     }
 
-    string? ReadCache()
+    string? ResolveCachedToken(PrivateTokenStorage storage, bool refresh) => UseStorage(() =>
     {
+        if (refresh) return storage.TryInvalidate() ? null : DisableStorage<string>();
+        if (!storage.TryRead(out var bytes)) return DisableStorage<string>();
+        if (bytes is null) return null;
         try
         {
-            var cache = JsonSerializer.Deserialize<TokenCache>(File.ReadAllText(cachePath));
-            return IsUsable(cache) ? cache!.AccessToken : null;
+            var cache = JsonSerializer.Deserialize<TokenCache>(bytes);
+            return cache is not null && cache.Destination == _destination && cache.Expiry > DateTimeOffset.UtcNow ? cache.AccessToken : null;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException)
         {
             return null;
         }
+    });
+
+    T? UseStorage<T>(Func<T?> operation) where T : class
+    {
+        if (_storageUnavailable) return null;
+        try
+        {
+            return operation();
+        }
+        catch (Exception exception) when (IsStorageFailure(exception))
+        {
+            return DisableStorage<T>();
+        }
     }
 
-    bool IsUsable(TokenCache? cache) =>
-        cache is not null && cache.Destination == destination && cache.Expiry > DateTimeOffset.UtcNow;
-
-    async Task<string?> AcquireToken(bool refresh, CancellationToken cancellationToken)
+    void WriteCache(PrivateTokenStorage storage, string token)
     {
-        var token = refresh
-            ? await innerProvider.Refresh(cancellationToken)
-            : await innerProvider.GetAccessToken(cancellationToken);
-        if (token is not null)
+        if (_storageUnavailable) return;
+        try
         {
-            WriteCache(new TokenCache(token, DateTimeOffset.UtcNow.AddMinutes(55), destination));
+            var record = new TokenCache(token, DateTimeOffset.UtcNow.AddMinutes(55), _destination);
+            _storageUnavailable = !storage.TryWrite(JsonSerializer.SerializeToUtf8Bytes(record));
         }
-
-        return token;
+        catch (Exception exception) when (IsStorageFailure(exception))
+        {
+            _storageUnavailable = true;
+        }
     }
 
-    void WriteCache(TokenCache cache)
+    T? DisableStorage<T>() where T : class
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.Create,
-            Access = FileAccess.Write
-        };
-        if (!OperatingSystem.IsWindows())
-        {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        }
-
-        using var stream = new FileStream(cachePath, options);
-        JsonSerializer.Serialize(stream, cache);
+        _storageUnavailable = true;
+        return null;
     }
 
     sealed record TokenCache(string AccessToken, DateTimeOffset Expiry, string? Destination);
