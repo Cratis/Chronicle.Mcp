@@ -18,12 +18,14 @@ internal static class PrivateCacheDirectory
     /// <returns>The owned private directory or null when it cannot be verified.</returns>
     internal static SafeFileHandle? TryOpen(string home, string directory, string anchor)
     {
-        if (!TryRelative(anchor, home, out var ancestors) || !TryRelative(home, directory, out var components) || components.Length == 0) return null;
+        if (!TryRelative(anchor, home, out var ancestors)) return null;
+        if (!TryRelative(home, directory, out var components) || components.Length == 0) return null;
         var user = LinuxFileHandles.EffectiveUser;
         using var root = LinuxFileHandles.OpenAnchor(anchor);
         if (root is null || !Accept(root, user, requireOwner: ancestors.Length == 0, requirePrivate: false)) return null;
+        if (ancestors.Length == 0) return Walk(root, components, user, create: true);
         using var pinnedHome = Walk(root, ancestors, user, create: false);
-        return Walk(pinnedHome ?? (ancestors.Length == 0 ? root : null), components, user, create: true);
+        return pinnedHome is null ? null : Walk(pinnedHome, components, user, create: true);
     }
 
     /// <summary>Checks ownership and Unix access mode for an ancestor or cache directory.</summary>
@@ -40,7 +42,7 @@ internal static class PrivateCacheDirectory
     static bool TryRelative(string parent, string child, out string[] parts)
     {
         parts = [];
-        if (!parent.StartsWith('/') || !child.StartsWith('/') || child.IndexOf('\0') >= 0) return false;
+        if (!parent.StartsWith('/') || !IsAbsolutePath(child)) return false;
         if (child == parent) return true;
         var prefix = parent.EndsWith('/') ? parent : parent + "/";
         if (!child.StartsWith(prefix, StringComparison.Ordinal)) return false;
@@ -48,9 +50,10 @@ internal static class PrivateCacheDirectory
         return Array.TrueForAll(parts, part => part is not ("" or "." or ".."));
     }
 
-    static SafeFileHandle? Walk(SafeFileHandle? parent, string[] components, uint user, bool create)
+    static bool IsAbsolutePath(string path) => path.StartsWith('/') && !path.Contains('\0');
+
+    static SafeFileHandle? Walk(SafeFileHandle parent, string[] components, uint user, bool create)
     {
-        if (parent is null) return null;
         SafeFileHandle? current = null;
         try
         {
@@ -60,7 +63,7 @@ internal static class PrivateCacheDirectory
                 current?.Dispose();
                 current = next;
                 var last = i == components.Length - 1;
-                if (current is null || !Accept(current, user, create || last, create && last)) return null;
+                if (!AcceptStep(current, user, create, last)) return null;
             }
 
             var result = current;
@@ -76,10 +79,14 @@ internal static class PrivateCacheDirectory
     static SafeFileHandle? OpenChild(SafeFileHandle parent, string name, bool create)
     {
         var (handle, error) = LinuxFileHandles.OpenEntry(parent, name, LinuxFileHandles.Metadata);
-        if (handle is not null || error != LinuxFileHandles.NotFound || !create) return handle;
+        if (handle is not null) return handle;
+        if (!create || error != LinuxFileHandles.NotFound) return null;
         LinuxFileHandles.CreateDirectory(parent, name);
         return LinuxFileHandles.OpenEntry(parent, name, LinuxFileHandles.Metadata).Handle;
     }
+
+    static bool AcceptStep(SafeFileHandle? descriptor, uint user, bool create, bool last) =>
+        descriptor is not null && Accept(descriptor, user, requireOwner: create || last, requirePrivate: create && last);
 
     static bool Accept(SafeFileHandle descriptor, uint user, bool requireOwner, bool requirePrivate) =>
         LinuxFileHandles.HasPrivateStorageSemantics(descriptor) && IsTrusted(LinuxFileHandles.Inspect(descriptor), user, requireOwner, requirePrivate);

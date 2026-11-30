@@ -11,8 +11,8 @@ public class and_metadata_is_not_admissible : Specification
 
     void Because()
     {
-        var regular = new FileMetadata(0x8180, EffectiveUser, 1, 10, default);
-        var directory = new FileMetadata(0x41c0, EffectiveUser, 2, 0, default);
+        var regular = new FileMetadata(0x8180, EffectiveUser, 1, default) { Size = 10 };
+        var directory = new FileMetadata(0x41c0, EffectiveUser, 2, default);
         _accepted =
         [
             PrivateTokenStorage.IsPrivate(null, EffectiveUser),

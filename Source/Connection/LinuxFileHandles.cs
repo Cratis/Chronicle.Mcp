@@ -25,7 +25,8 @@ internal static partial class LinuxFileHandles
     /// <summary>The directory type bits from linux/stat.h.</summary>
     internal const ushort Directory = 0x4000;
 
-    const uint EntryFields = 0x030f; // STATX_TYPE | MODE | NLINK | UID | INO | SIZE
+    /// <summary>STATX_TYPE, MODE, NLINK, UID, INO and SIZE.</summary>
+    const uint EntryFields = 0x030f;
     const int CloseOnExec = 0x80000;
     const int ProcMagic = 0x9fa0;
 
@@ -71,7 +72,7 @@ internal static partial class LinuxFileHandles
             return null;
         }
 
-        return new(data.Mode, data.Owner, data.Links, data.Size, new(data.DeviceMajor, data.DeviceMinor, data.Inode));
+        return new FileMetadata(data.Mode, data.Owner, data.Links, new(data.DeviceMajor, data.DeviceMinor, data.Inode)) { Size = data.Size };
     }
 
     /// <summary>Reopens a verified regular file through the numeric fd in the genuine process procfs.</summary>
@@ -82,6 +83,7 @@ internal static partial class LinuxFileHandles
     {
         using var proc = OpenAnchor("/proc");
         if (proc is null || GetFileSystem(proc) != ProcMagic) return null;
+
         // BENEATH | NO_MAGICLINKS | NO_XDEV. The kernel's ordinary self link selects our process.
         var how = new OpenHow { Flags = (ulong)(Metadata | DirectoryFlag), Resolve = 0x08 | 0x02 | 0x01 };
         using var fdDirectory = Handle(Retry(() => OpenAt2(437, proc, "self/fd", in how, 24)).Value);
@@ -198,7 +200,7 @@ internal static partial class LinuxFileHandles
         public ulong Resolve;
     }
 
-    // The 64-bit Linux UAPI layouts, linux/stat.h and asm-generic/statfs.h.
+    /// <summary>The 64-bit Linux statx layout from linux/stat.h.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 256)]
     struct StatxData
     {
@@ -227,6 +229,7 @@ internal static partial class LinuxFileHandles
         public uint DeviceMinor;
     }
 
+    /// <summary>The 64-bit Linux statfs layout from asm-generic/statfs.h.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 120)]
     struct StatFsData
     {

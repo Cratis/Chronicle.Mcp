@@ -100,7 +100,8 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
         }
     });
 
-    T? UseStorage<T>(Func<T?> operation) where T : class
+    T? UseStorage<T>(Func<T?> operation)
+        where T : class
     {
         if (_storageUnavailable) return null;
         try
@@ -127,7 +128,8 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
         }
     }
 
-    T? DisableStorage<T>() where T : class
+    T? DisableStorage<T>()
+        where T : class
     {
         _storageUnavailable = true;
         return null;

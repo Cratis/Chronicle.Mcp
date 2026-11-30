@@ -16,7 +16,8 @@ internal static partial class LinuxCatalogInterop
     const int Interrupted = 4;
     const int MaxAttempts = 4;
 
-    const int DocumentMetadata = 0x200000 | 0x80000; // O_PATH | O_CLOEXEC
+    /// <summary>O_PATH and O_CLOEXEC for metadata-only lookups.</summary>
+    const int DocumentMetadata = 0x200000 | 0x80000;
 
     /// <summary>Gets the exact native open flags for the supported Linux ABIs.</summary>
     /// <returns>The flags or null when confinement is not supported.</returns>

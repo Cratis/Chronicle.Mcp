@@ -67,10 +67,12 @@ internal sealed partial class DiagnosticTextScreen
 
     static bool HasSignatureParameter(ReadOnlySpan<char> url)
     {
-        var remaining = QueryOf(url);
-        while (!remaining.IsEmpty)
+        var query = QueryOf(url);
+        foreach (var range in query.Split('&'))
         {
-            if (IsSignatureParameter(TakeParameter(ref remaining))) return true;
+            var parameter = query[range];
+            if (range.Start.Value > 0) parameter = SkipRenderedSeparator(parameter);
+            if (IsSignatureParameter(parameter)) return true;
         }
 
         return false;
@@ -84,14 +86,8 @@ internal sealed partial class DiagnosticTextScreen
         return start < 0 ? [] : url[(start + 1)..];
     }
 
-    static ReadOnlySpan<char> TakeParameter(ref ReadOnlySpan<char> query)
-    {
-        var separator = query.IndexOf('&');
-        var parameter = separator < 0 ? query : query[..separator];
-        query = separator < 0 ? [] : query[(separator + 1)..];
-        if (query.StartsWith("amp;", StringComparison.OrdinalIgnoreCase)) query = query[4..];
-        return parameter;
-    }
+    static ReadOnlySpan<char> SkipRenderedSeparator(ReadOnlySpan<char> parameter) =>
+        parameter.StartsWith("amp;", StringComparison.OrdinalIgnoreCase) ? parameter[4..] : parameter;
 
     static bool IsSignatureParameter(ReadOnlySpan<char> parameter)
     {
@@ -110,8 +106,7 @@ internal sealed partial class DiagnosticTextScreen
         }
 
         ReadOnlySpan<char> key = decoded[..length];
-        return key.SequenceEqual("sig") || key.SequenceEqual("signature") ||
-               key.SequenceEqual("x-amz-signature") || key.SequenceEqual("x-goog-signature");
+        return key is "sig" or "signature" or "x-amz-signature" or "x-goog-signature";
     }
 
     static bool TryReadAscii(ref ReadOnlySpan<char> input, out char character)

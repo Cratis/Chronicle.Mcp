@@ -15,6 +15,10 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
     internal const int MaximumBytes = 64 * 1024;
 
     const int PrivateMode = 0x180;
+    const int MaxAttempts = 4;
+
+    /// <inheritdoc/>
+    public void Dispose() => directory.Dispose();
 
     /// <summary>Opens private storage if this platform and path support it.</summary>
     /// <param name="cachePath">The absolute cache file path.</param>
@@ -23,10 +27,11 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
     /// <returns>The owned storage or null when persistence is unavailable.</returns>
     internal static PrivateTokenStorage? TryOpen(string cachePath, string home, string anchor = "/")
     {
-        if (!LinuxFileHandles.IsSupported || !ValidPath(cachePath)) return null;
+        if (!LinuxFileHandles.IsSupported || !IsAbsolutePath(cachePath)) return null;
         var separator = cachePath.LastIndexOf('/');
+        if (separator <= 0) return null;
         var leaf = cachePath[(separator + 1)..];
-        if (separator <= 0 || leaf is "" or "." or "..") return null;
+        if (!IsEntryName(leaf)) return null;
         var directory = PrivateCacheDirectory.TryOpen(home, cachePath[..separator], anchor);
         return directory is null ? null : new(directory, leaf, LinuxFileHandles.EffectiveUser);
     }
@@ -38,28 +43,15 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
     internal static bool IsPrivate(FileMetadata? metadata, uint user) =>
         metadata is { Type: LinuxFileHandles.RegularFile, Permissions: PrivateMode, Links: 1 } entry && entry.Owner == user;
 
-    /// <inheritdoc/>
-    public void Dispose() => directory.Dispose();
-
     /// <summary>Reads a bounded record from the verified cache entry.</summary>
     /// <param name="bytes">The contents, or null for a miss.</param>
     /// <returns>Whether the entry was absent or safe to access.</returns>
     internal bool TryRead(out byte[]? bytes)
     {
-        for (var attempt = 0; attempt < 4; attempt++)
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {
-            var (handle, metadata, safe) = OpenExisting();
-            using var pinned = handle;
-            bytes = null;
-            if (!safe || pinned is null || metadata is not { } entry) return safe;
-            if (entry.Size is 0 or > MaximumBytes) return true;
-            using var readable = LinuxFileHandles.ReopenRegular(pinned, entry.Identity);
-            if (readable is null) return false;
-            var current = LinuxFileHandles.Inspect(readable);
-            if (current is { Links: 0 }) continue; // An independent writer replaced the old inode.
-            if (!IsPrivate(current, user)) return false;
-            bytes = ReadContents(readable, (int)entry.Size);
-            return true;
+            var result = ReadOnce(out bytes);
+            if (result != ReadOutcome.Replaced) return result == ReadOutcome.Safe;
         }
 
         bytes = null;
@@ -85,12 +77,7 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
         try
         {
             if (Inspect(pending) is null) return false;
-            using (var stream = new FileStream(pending, FileAccess.Write))
-            {
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
-            }
-
+            WriteCompleteRecord(pending, bytes);
             beforePublish?.Invoke();
             published = CanReplace() && LinuxFileHandles.Replace(directory, tempName, name);
             return published;
@@ -101,13 +88,10 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
         }
     }
 
-    static bool ValidPath(string path) => path.StartsWith('/') && path.IndexOf('\0') < 0;
+    static bool IsAbsolutePath(string path) => path.StartsWith('/') && !path.Contains('\0');
 
-    FileMetadata? Inspect(SafeFileHandle descriptor)
-    {
-        var metadata = LinuxFileHandles.Inspect(descriptor);
-        return IsPrivate(metadata, user) && LinuxFileHandles.HasPrivateStorageSemantics(descriptor) ? metadata : null;
-    }
+    static bool IsEntryName(string name) => name.Length > 0 &&
+        !string.Equals(name, ".", StringComparison.Ordinal) && !string.Equals(name, "..", StringComparison.Ordinal);
 
     static byte[]? ReadContents(SafeFileHandle readable, int length)
     {
@@ -115,6 +99,42 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
         var buffer = new byte[length];
         var read = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
         return read == buffer.Length && stream.ReadByte() < 0 ? buffer : null;
+    }
+
+    static void WriteCompleteRecord(SafeFileHandle pending, byte[] bytes)
+    {
+        using var stream = new FileStream(pending, FileAccess.Write);
+        stream.Write(bytes);
+        stream.Flush(flushToDisk: true);
+    }
+
+    ReadOutcome ReadOnce(out byte[]? bytes)
+    {
+        bytes = null;
+        var (handle, metadata, safe) = OpenExisting();
+        using var pinned = handle;
+        if (!safe) return ReadOutcome.Unsafe;
+        if (pinned is null || metadata is not { } entry) return ReadOutcome.Safe;
+        if (entry.Size is 0 or > MaximumBytes) return ReadOutcome.Safe;
+        return ReadVerified(pinned, entry, out bytes);
+    }
+
+    ReadOutcome ReadVerified(SafeFileHandle pinned, FileMetadata entry, out byte[]? bytes)
+    {
+        bytes = null;
+        using var readable = LinuxFileHandles.ReopenRegular(pinned, entry.Identity);
+        if (readable is null) return ReadOutcome.Unsafe;
+        var current = LinuxFileHandles.Inspect(readable);
+        if (current is { Links: 0 }) return ReadOutcome.Replaced;
+        if (!IsPrivate(current, user)) return ReadOutcome.Unsafe;
+        bytes = ReadContents(readable, (int)entry.Size);
+        return ReadOutcome.Safe;
+    }
+
+    FileMetadata? Inspect(SafeFileHandle descriptor)
+    {
+        var metadata = LinuxFileHandles.Inspect(descriptor);
+        return IsPrivate(metadata, user) && LinuxFileHandles.HasPrivateStorageSemantics(descriptor) ? metadata : null;
     }
 
     bool CanReplace()
@@ -126,7 +146,7 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
 
     (SafeFileHandle? Handle, FileMetadata? Metadata, bool Safe) OpenExisting()
     {
-        for (var attempt = 0; attempt < 4; attempt++)
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {
             var (handle, error) = LinuxFileHandles.OpenEntry(directory, name, LinuxFileHandles.Metadata);
             if (handle is null) return (null, null, error == LinuxFileHandles.NotFound);
@@ -145,5 +165,18 @@ internal sealed class PrivateTokenStorage(SafeFileHandle directory, string name,
         }
 
         return (null, null, false);
+    }
+
+    /// <summary>The result of one attempt to read the cache.</summary>
+    enum ReadOutcome
+    {
+        /// <summary>The record was read or safely treated as a miss.</summary>
+        Safe,
+
+        /// <summary>Storage could not be verified.</summary>
+        Unsafe,
+
+        /// <summary>A writer replaced the entry during verification.</summary>
+        Replaced
     }
 }
