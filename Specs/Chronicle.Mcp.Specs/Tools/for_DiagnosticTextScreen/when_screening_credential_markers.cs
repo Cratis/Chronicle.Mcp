@@ -65,7 +65,13 @@ public class when_screening_credential_markers : a_failed_partition_query
         "Cookie: session=synthetic-marker",
         "Set-Cookie: session=synthetic-marker",
         "redis://:pass@host",
-        "scheme://user:pass@host"
+        "scheme://user:pass@host",
+        SignedDiagnosticFixture.Url("?", "s", "ig"),
+        SignedDiagnosticFixture.Url("?mode=fixture&", "SIGN", "ATURE", string.Empty),
+        SignedDiagnosticFixture.Url("?mode=fixture&amp;", "X-AmZ-", "Signature", "x"),
+        SignedDiagnosticFixture.Url("?", "%73%69", "%67"),
+        SignedDiagnosticFixture.Url("?mode=fixture&", "x%2Dgoog-", "signature"),
+        SignedDiagnosticFixture.LongStack()
     ];
     static readonly string[] _prose =
     [
@@ -86,7 +92,14 @@ public class when_screening_credential_markers : a_failed_partition_query
         "https://example.invalid:443/users/member@example.invalid",
         "https://example.invalid:443?member=sample@example.invalid",
         "https://example.invalid:443#member@example.invalid",
-        "https://sample@example.invalid"
+        "https://sample@example.invalid",
+        SignedDiagnosticFixture.Host,
+        SignedDiagnosticFixture.Url("?", "de", "sign"),
+        SignedDiagnosticFixture.Url("?mode=fixture&", "sig", "nal"),
+        SignedDiagnosticFixture.Url("?", "s", "v"),
+        SignedDiagnosticFixture.Url("#?", "s", "ig"),
+        SignedDiagnosticFixture.Url("?", "not-", "signature"),
+        "a standalone question about " + string.Concat("?s", "ig", "=example")
     ];
 
     FailedPartitionDescriptor[] _rows;
