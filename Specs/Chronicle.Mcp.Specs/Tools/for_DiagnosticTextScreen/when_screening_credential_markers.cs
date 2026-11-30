@@ -71,6 +71,8 @@ public class when_screening_credential_markers : a_failed_partition_query
         SignedDiagnosticFixture.Url("?mode=fixture&amp;", "X-AmZ-", "Signature", "x"),
         SignedDiagnosticFixture.Url("?", "%73%69", "%67"),
         SignedDiagnosticFixture.Url("?mode=fixture&", "x%2Dgoog-", "signature"),
+        SignedDiagnosticFixture.Url("/report(final).csv?mode=fixture&", "s", "ig"),
+        SignedDiagnosticFixture.Url("/author's-report.csv?mode=fixture&", "s", "ig"),
         SignedDiagnosticFixture.LongStack()
     ];
     static readonly string[] _prose =
@@ -94,6 +96,7 @@ public class when_screening_credential_markers : a_failed_partition_query
         "https://example.invalid:443#member@example.invalid",
         "https://sample@example.invalid",
         SignedDiagnosticFixture.Host,
+        SignedDiagnosticFixture.Url("/author's-report(final).csv?", "de", "sign"),
         SignedDiagnosticFixture.Url("?", "de", "sign"),
         SignedDiagnosticFixture.Url("?mode=fixture&", "sig", "nal"),
         SignedDiagnosticFixture.Url("?", "s", "v"),

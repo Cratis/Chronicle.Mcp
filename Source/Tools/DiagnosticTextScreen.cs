@@ -37,7 +37,7 @@ internal sealed partial class DiagnosticTextScreen
     private static partial Regex StandaloneCredentialMarker { get; }
 
     [GeneratedRegex(
-        """\b[a-z][a-z0-9+.-]*://[^\s<>"'`{}()]+""",
+        """\b[a-z][a-z0-9+.-]*://[^\s<>"`{}]+""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex Url { get; }
 

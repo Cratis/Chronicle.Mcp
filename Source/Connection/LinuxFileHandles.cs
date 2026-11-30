@@ -10,11 +10,11 @@ namespace Cratis.Chronicle.Mcp.Connection;
 /// <summary>Descriptor-based Linux operations for the supported 64-bit ABIs.</summary>
 internal static partial class LinuxFileHandles
 {
-    /// <summary>O_PATH, O_NOFOLLOW and O_CLOEXEC from linux/fcntl.h.</summary>
-    internal const int Metadata = 0x200000 | 0x20000 | 0x80000;
+    /// <summary>Gets O_PATH, O_NOFOLLOW and O_CLOEXEC for the current ABI.</summary>
+    internal static int Metadata => CurrentOpenFlags.Metadata;
 
-    /// <summary>O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW and O_CLOEXEC.</summary>
-    internal const int CreateNew = 0x1 | 0x40 | 0x80 | 0x20000 | 0x80000;
+    /// <summary>Gets O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW and O_CLOEXEC for the current ABI.</summary>
+    internal static int CreateNew => CurrentOpenFlags.CreateNew;
 
     /// <summary>ENOENT from asm-generic/errno-base.h.</summary>
     internal const int NotFound = 2;
@@ -27,7 +27,9 @@ internal static partial class LinuxFileHandles
 
     /// <summary>STATX_TYPE, MODE, NLINK, UID, INO and SIZE.</summary>
     const uint EntryFields = 0x030f;
+    const int PathOnly = 0x200000;
     const int CloseOnExec = 0x80000;
+    const int WriteNew = 0x1 | 0x40 | 0x80;
     const int ProcMagic = 0x9fa0;
 
     /// <summary>Gets whether the process ABI supports these native operations.</summary>
@@ -36,12 +38,24 @@ internal static partial class LinuxFileHandles
     /// <summary>Gets the effective user ID used for access checks.</summary>
     internal static uint EffectiveUser => GetEffectiveUser();
 
-    static int DirectoryFlag => RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0x4000 : 0x10000;
+    static (int Metadata, int CreateNew, int Directory) CurrentOpenFlags =>
+        GetOpenFlags(RuntimeInformation.ProcessArchitecture) ?? throw new PlatformNotSupportedException();
+
+    /// <summary>Gets the open flags for the requested Linux ABI without invoking native code.</summary>
+    /// <param name="architecture">The Linux process architecture.</param>
+    /// <returns>The entry, creation, and directory flags, or null for an unsupported ABI.</returns>
+    internal static (int Metadata, int CreateNew, int Directory)? GetOpenFlags(Architecture architecture) => architecture switch
+    {
+        // O_DIRECTORY and O_NOFOLLOW from asm-generic/fcntl.h on x64 and arch/arm64/include/uapi/asm/fcntl.h on arm64.
+        Architecture.X64 => ComposeOpenFlags(directory: 0x10000, noFollow: 0x20000),
+        Architecture.Arm64 => ComposeOpenFlags(directory: 0x4000, noFollow: 0x8000),
+        _ => null
+    };
 
     /// <summary>Opens a directory anchor without following its final component.</summary>
     /// <param name="path">The trusted absolute path.</param>
     /// <returns>The owned descriptor, or null on failure.</returns>
-    internal static SafeFileHandle? OpenAnchor(string path) => Handle(Retry(() => Open(path, Metadata | DirectoryFlag)).Value);
+    internal static SafeFileHandle? OpenAnchor(string path) => Handle(Retry(() => Open(path, CurrentOpenFlags.Directory)).Value);
 
     /// <summary>Opens one name relative to a pinned directory.</summary>
     /// <param name="directory">The pinned directory.</param>
@@ -85,7 +99,7 @@ internal static partial class LinuxFileHandles
         if (proc is null || GetFileSystem(proc) != ProcMagic) return null;
 
         // BENEATH | NO_MAGICLINKS | NO_XDEV. The kernel's ordinary self link selects our process.
-        var how = new OpenHow { Flags = (ulong)(Metadata | DirectoryFlag), Resolve = 0x08 | 0x02 | 0x01 };
+        var how = new OpenHow { Flags = (ulong)CurrentOpenFlags.Directory, Resolve = 0x08 | 0x02 | 0x01 };
         using var fdDirectory = Handle(Retry(() => OpenAt2(437, proc, "self/fd", in how, 24)).Value);
         return fdDirectory is null ? null : ReopenFromDirectory(descriptor, identity, fdDirectory);
     }
@@ -111,6 +125,12 @@ internal static partial class LinuxFileHandles
     /// <param name="name">The destination.</param>
     /// <returns>Whether the replacement succeeded.</returns>
     internal static bool Replace(SafeFileHandle directory, string pending, string name) => Retry(() => RenameAt(directory, pending, directory, name)).Value == 0;
+
+    static (int Metadata, int CreateNew, int Directory) ComposeOpenFlags(int directory, int noFollow)
+    {
+        var metadata = PathOnly | noFollow | CloseOnExec;
+        return (metadata, WriteNew | noFollow | CloseOnExec, metadata | directory);
+    }
 
     static SafeFileHandle? ReopenFromDirectory(SafeFileHandle descriptor, FileIdentity identity, SafeFileHandle fdDirectory)
     {
