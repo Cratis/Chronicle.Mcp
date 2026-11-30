@@ -10,12 +10,6 @@ namespace Cratis.Chronicle.Mcp.Connection;
 /// <summary>Descriptor-based Linux operations for the supported 64-bit ABIs.</summary>
 internal static partial class LinuxFileHandles
 {
-    /// <summary>Gets O_PATH, O_NOFOLLOW and O_CLOEXEC for the current ABI.</summary>
-    internal static int Metadata => CurrentOpenFlags.Metadata;
-
-    /// <summary>Gets O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW and O_CLOEXEC for the current ABI.</summary>
-    internal static int CreateNew => CurrentOpenFlags.CreateNew;
-
     /// <summary>ENOENT from asm-generic/errno-base.h.</summary>
     internal const int NotFound = 2;
 
@@ -31,6 +25,12 @@ internal static partial class LinuxFileHandles
     const int CloseOnExec = 0x80000;
     const int WriteNew = 0x1 | 0x40 | 0x80;
     const int ProcMagic = 0x9fa0;
+
+    /// <summary>Gets O_PATH, O_NOFOLLOW and O_CLOEXEC for the current ABI.</summary>
+    internal static int Metadata => CurrentOpenFlags.Metadata;
+
+    /// <summary>Gets O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW and O_CLOEXEC for the current ABI.</summary>
+    internal static int CreateNew => CurrentOpenFlags.CreateNew;
 
     /// <summary>Gets whether the process ABI supports these native operations.</summary>
     internal static bool IsSupported => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64;
