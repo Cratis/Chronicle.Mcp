@@ -37,9 +37,9 @@ internal sealed partial class DiagnosticTextScreen
     private static partial Regex StandaloneCredentialMarker { get; }
 
     [GeneratedRegex(
-        """\b[a-z][a-z0-9+.-]*://[^\s<>"`{}]+""",
+        """\b[a-z][a-z0-9+.-]*:(?://|\\/\\/)|[?#\r\n]|&(?:amp;)?|\\u0026|%26""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex Url { get; }
+    private static partial Regex UrlMarker { get; }
 
     /// <summary>
     /// Screens one complete diagnostic field before any clipping.
@@ -59,55 +59,40 @@ internal sealed partial class DiagnosticTextScreen
 
     static bool HasSignedUrl(ReadOnlySpan<char> text)
     {
-        foreach (var match in Url.EnumerateMatches(text))
+        // Rendered paths can contain spaces or punctuation. Only a fragment, line break,
+        // or another scheme changes which part of the line is eligible for parameter scanning.
+        var scanning = false;
+        foreach (var match in UrlMarker.EnumerateMatches(text))
         {
-            if (HasSignatureParameter(text.Slice(match.Index, match.Length))) return true;
+            switch (text[match.Index])
+            {
+                case '#' or '\r' or '\n':
+                    scanning = false;
+                    break;
+                case '?' or '&' or '\\' or '%':
+                    if (scanning && HasSignatureAssignment(text[(match.Index + match.Length)..])) return true;
+                    break;
+                default:
+                    scanning = true;
+                    break;
+            }
         }
 
         return false;
     }
 
-    static bool HasSignatureParameter(ReadOnlySpan<char> url)
+    static bool HasSignatureAssignment(ReadOnlySpan<char> input)
     {
-        var query = QueryOf(url);
-        foreach (var range in query.Split('&'))
-        {
-            var parameter = query[range];
-            if (range.Start.Value > 0) parameter = SkipRenderedSeparator(parameter);
-            if (IsSignatureParameter(parameter)) return true;
-        }
-
-        return false;
-    }
-
-    static ReadOnlySpan<char> QueryOf(ReadOnlySpan<char> url)
-    {
-        var fragment = url.IndexOf('#');
-        if (fragment >= 0) url = url[..fragment];
-        var start = url.IndexOf('?');
-        return start < 0 ? [] : url[(start + 1)..];
-    }
-
-    static ReadOnlySpan<char> SkipRenderedSeparator(ReadOnlySpan<char> parameter) =>
-        parameter.StartsWith("amp;", StringComparison.OrdinalIgnoreCase) ? parameter[4..] : parameter;
-
-    static bool IsSignatureParameter(ReadOnlySpan<char> parameter)
-    {
-        var equals = parameter.IndexOf('=');
-        return equals > 0 && IsSignatureKey(parameter[..equals]);
-    }
-
-    static bool IsSignatureKey(ReadOnlySpan<char> encoded)
-    {
-        Span<char> decoded = stackalloc char[16]; // Length of x-goog-signature.
+        Span<char> key = stackalloc char[16]; // Length of x-goog-signature.
         var length = 0;
-        while (!encoded.IsEmpty)
+        while (!input.IsEmpty && TryReadAscii(ref input, out var character))
         {
-            if (length == decoded.Length || !TryReadAscii(ref encoded, out var character)) return false;
-            decoded[length++] = char.ToLowerInvariant(character);
+            if (character == '=') return MatchesSignatureKey(key[..length]);
+            if (length == key.Length) return false;
+            key[length++] = char.ToLowerInvariant(character);
         }
 
-        return MatchesSignatureKey(decoded[..length]);
+        return false;
     }
 
     static bool MatchesSignatureKey(ReadOnlySpan<char> key)
