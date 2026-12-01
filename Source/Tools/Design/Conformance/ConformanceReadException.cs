@@ -23,4 +23,14 @@ internal sealed class ConformanceReadException(string code) : Exception(code)
     /// Chronicle evidence exceeded an audit read limit.
     /// </summary>
     internal const string Limit = "conformance_read_limit";
+
+    /// <summary>
+    /// The sequence's history was revised or redacted throughout the bounded retries, so no consistent snapshot was captured.
+    /// </summary>
+    internal const string Unstable = "conformance_snapshot_unstable";
+
+    /// <summary>
+    /// The server does not report a mutation epoch, so the snapshot's consistency cannot be verified.
+    /// </summary>
+    internal const string Unverifiable = "conformance_snapshot_unverifiable";
 }

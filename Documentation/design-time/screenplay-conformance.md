@@ -81,6 +81,11 @@ Each call examines at most 2,000 positions. Metadata requests start at up to 500
 
 The audit connection caps each unary response at 16 MiB: a budget of 4 KiB per entry across 4,096 entries, allowing room for event schemas and observer descriptors in unpaged responses. This is an average budget, not a per-entry guarantee. A larger unpaged response causes a read-limit error; narrowing the sequence range cannot shrink it.
 
+Every scan is bracketed by the sequence's mutation epoch, which Chronicle advances to an odd value while a revision or redaction is in flight and to an even value when it completes. The tool accepts a snapshot only when the epoch is even and unchanged from before the first metadata read to after the last, retrying up to three times, so evidence is never mixed across a mutation. The audit declines instead of returning a partial verdict with one of these error codes:
+
+- `conformance_snapshot_unstable`: history kept changing during the scan. Retry when the sequence is quiet.
+- `conformance_snapshot_unverifiable`: the server reports no mutation epoch (an older Chronicle), so consistency cannot be proven. Upgrade the server.
+
 If `scanCapped` is true, use the returned `continuation` range with the same target, model, and filters. The next call conducts an independent comparison; it does not extend a previous proof of absence.
 
 `reportTruncated` and the omitted counts describe the separate 64 KiB response budget. The tool keeps the summary and coverage and returns deterministic prefixes of whole findings and slices. Narrow the range or model to request omitted detail; the scan continuation does not page through findings.

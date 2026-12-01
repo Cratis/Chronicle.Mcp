@@ -17,19 +17,37 @@ internal sealed record ConformanceSnapshot(ObservationSnapshot Evidence, long? N
     const int PageSize = 500;
     const int ScanLimit = 2000;
     const int ReadAttemptLimit = 256;
+    const int StabilityAttemptLimit = 3;
 
     /// <summary>
-    /// Captures target, registry, subscription, and append evidence for a bounded range.
+    /// Captures target, registry, subscription, and append evidence for a bounded range. The scan is accepted only when the sequence's
+    /// mutation epoch is even and unchanged from before the first read to after the last, so no revision or redaction can mix evidence.
     /// </summary>
     /// <param name="reads">The Chronicle metadata reader.</param>
     /// <param name="scope">The validated target and bounds.</param>
     /// <param name="clock">The clock used to timestamp evidence.</param>
     /// <param name="cancellationToken">The scan cancellation token.</param>
     /// <returns>The evidence and any remaining range.</returns>
+    /// <exception cref="ConformanceReadException">The server reports no mutation epoch, or the history never settled within the bounded retries.</exception>
     internal static async Task<ConformanceSnapshot> Capture(ConformanceObservations reads, ConformanceScope scope, TimeProvider clock, CancellationToken cancellationToken)
     {
         await reads.CheckTarget();
-        var tail = await reads.Tail();
+        for (var attempt = 0; attempt < StabilityAttemptLimit; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var opening = await reads.Tail();
+            if (opening.Epoch is not { } epoch) throw new ConformanceReadException(ConformanceReadException.Unverifiable);
+            if (epoch % 2 == 1) continue;
+
+            var snapshot = await CaptureAt(reads, scope, opening.Position, clock, cancellationToken);
+            if ((await reads.Tail()).Epoch == epoch) return snapshot;
+        }
+
+        throw new ConformanceReadException(ConformanceReadException.Unstable);
+    }
+
+    static async Task<ConformanceSnapshot> CaptureAt(ConformanceObservations reads, ConformanceScope scope, long? tail, TimeProvider clock, CancellationToken cancellationToken)
+    {
         var capturedAt = clock.GetUtcNow();
         var registered = await reads.Registrations();
         var consumers = await reads.Consumers();

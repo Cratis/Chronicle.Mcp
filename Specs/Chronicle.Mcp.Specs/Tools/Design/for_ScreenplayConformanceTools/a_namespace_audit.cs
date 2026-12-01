@@ -37,6 +37,8 @@ public class a_namespace_audit : Authorization.Specs.given.a_policy
     protected IObservers _observers;
     protected IEventTypes _eventTypes;
     protected ulong _tail;
+    protected ulong? _epoch;
+    protected Queue<ulong?> _epochs;
     protected List<EventMetadataResponse> _metadata;
     protected List<MetadataAtRequest> _pages;
     protected ServiceProvider _provider;
@@ -56,6 +58,8 @@ public class a_namespace_audit : Authorization.Specs.given.a_policy
         Argument("toSequence", 2);
         Argument("modelSource", Source);
         _tail = 2;
+        _epoch = 0;
+        _epochs = new();
         _metadata = [Append(0, "Registered", "Register"), Append(1, "Legacy"), Append(2, "Registered")];
         _pages = [];
         _reads = Substitute.For<IServices>();
@@ -139,8 +143,8 @@ public class a_namespace_audit : Authorization.Specs.given.a_policy
             .Returns(Success<IEnumerable<NamespaceNamesResponse>>([new() { Name = Namespace }]));
         _sequences.AllEventSequences(Arg.Is<AllEventSequencesRequest>(request => request.EventStore == Store && request.Namespace == Namespace), Arg.Any<CallContext>())
             .Returns(Success<IEnumerable<EventSequenceNamesResponse>>([new() { Id = Sequence }]));
-        _sequences.TailSequenceNumber(Arg.Is<TailSequenceNumberRequest>(request => request.EventStore == Store && request.Namespace == Namespace && request.EventSequenceId == Sequence), Arg.Any<CallContext>())
-            .Returns(_ => Success(new EventSequenceTailResponse { SequenceNumber = _tail }));
+        _sequences.TailSequenceNumber(Arg.Is<TailSequenceNumberRequest>(request => request.EventStore == Store && request.Namespace == Namespace && request.EventSequenceId == Sequence && request.IncludeMutationEpoch), Arg.Any<CallContext>())
+            .Returns(_ => Success(new EventSequenceTailResponse { SequenceNumber = _tail, MutationEpoch = _epochs.Count > 0 ? _epochs.Dequeue() : _epoch }));
     }
 
     void SetUpRegistry()

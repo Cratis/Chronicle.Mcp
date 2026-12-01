@@ -47,19 +47,20 @@ internal sealed class ConformanceObservations(IServices services, ConformanceSco
     }
 
     /// <summary>
-    /// Captures the current tail of the exact sequence.
+    /// Captures the current tail and mutation epoch of the exact sequence.
     /// </summary>
-    /// <returns>The tail, or no position for an empty sequence.</returns>
-    internal async Task<long?> Tail()
+    /// <returns>The tail (no position for an empty sequence) and the epoch, which is absent when the server does not report one.</returns>
+    internal async Task<SequenceTail> Tail()
     {
         var request = new TailSequenceNumberRequest
         {
             EventStore = scope.EventStore,
             Namespace = scope.Namespace,
-            EventSequenceId = scope.Sequence
+            EventSequenceId = scope.Sequence,
+            IncludeMutationEpoch = true
         };
         var result = Data(await services.Sequences.TailSequenceNumber(request, context));
-        return result.SequenceNumber >= FirstSentinel ? null : Position(result.SequenceNumber);
+        return new(result.SequenceNumber >= FirstSentinel ? null : Position(result.SequenceNumber), result.MutationEpoch);
     }
 
     /// <summary>
