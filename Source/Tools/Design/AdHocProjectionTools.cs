@@ -66,9 +66,14 @@ public static class AdHocProjectionTools
         }
 
         var removalTypes = Split(removedWith);
-        if (foldTypes.Count > MaxEventTypeIds || removalTypes.Count > MaxEventTypeIds)
+        if (foldTypes.Count > MaxEventTypeIds)
         {
-            throw new ArgumentException($"Select at most {MaxEventTypeIds} event types to fold and {MaxEventTypeIds} removedWith event types.", nameof(eventTypes));
+            throw new ArgumentException($"Select at most {MaxEventTypeIds} event types to fold.", nameof(eventTypes));
+        }
+
+        if (removalTypes.Count > MaxEventTypeIds)
+        {
+            throw new ArgumentException($"Select at most {MaxEventTypeIds} removedWith event types.", nameof(removedWith));
         }
 
         if (limit is < 1 or > MaxLimit)
