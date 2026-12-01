@@ -57,13 +57,18 @@ public static class ChronicleMcpServiceCollectionExtensions
         // Ownership of the inner provider is transferred to the connection or destination-bound provider, which disposes it.
         // The token endpoint is derived from the server address the connection currently uses (host:port/connect/token),
         // so it follows failover and SRV resolution instead of staying on the first configured address.
+        // The exchange trusts the same certificate authorities as the gRPC channel (caCertificatePath).
+        var authorities = string.IsNullOrEmpty(connectionString.CaCertificatePath)
+            ? null
+            : CertificateLoader.LoadCertificateAuthorities(connectionString.CaCertificatePath);
 #pragma warning disable CA2000
         var inner = new OAuthTokenProvider(
             endpoint,
             connectionString.Username ?? string.Empty,
             connectionString.Password ?? string.Empty,
             connectionString.SkipTlsValidation,
-            loggerFactory.CreateLogger<OAuthTokenProvider>());
+            loggerFactory.CreateLogger<OAuthTokenProvider>(),
+            authorities);
 #pragma warning restore CA2000
 
         if (!useDiskCache || !ChronicleDestination.IsFixed(connectionString))
