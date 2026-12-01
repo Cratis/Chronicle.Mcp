@@ -44,6 +44,8 @@ static class ConformanceStability
         if (epoch % 2 == 1) return null;
 
         var snapshot = await capture((opening.Position, clock.GetUtcNow()));
-        return (await reads.Tail()).Epoch == epoch ? snapshot : null;
+        var closing = await reads.Tail();
+        if (closing.Epoch is not { } closingEpoch) throw new ConformanceReadException(ConformanceReadException.Unverifiable);
+        return closingEpoch == epoch ? snapshot : null;
     }
 }

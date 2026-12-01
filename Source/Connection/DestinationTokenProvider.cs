@@ -12,6 +12,7 @@ namespace Cratis.Chronicle.Mcp.Connection;
 public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
 {
     static readonly TimeSpan _expiryMargin = TimeSpan.FromSeconds(60);
+    static readonly TimeSpan _maximumRetention = TimeSpan.FromMinutes(55);
     readonly SemaphoreSlim _lock = new(1, 1);
     readonly ITokenProvider _innerProvider;
     readonly string _destination;
@@ -97,7 +98,8 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
         {
             var cache = JsonSerializer.Deserialize<TokenCache>(bytes);
             var now = _timeProvider.GetUtcNow();
-            return cache is not null && cache.Destination == _destination && cache.Expiry > now && IssuerExpiry.Of(cache.AccessToken) > now ? cache.AccessToken : null;
+            var threshold = now + _expiryMargin;
+            return cache is not null && cache.Destination == _destination && cache.Expiry > threshold && IssuerExpiry.Of(cache.AccessToken) > threshold ? cache.AccessToken : null;
         }
         catch (JsonException)
         {
@@ -125,8 +127,10 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
         try
         {
             var issuerExpiry = IssuerExpiry.Of(token);
-            if (issuerExpiry is null || issuerExpiry.Value - _expiryMargin <= _timeProvider.GetUtcNow()) return;
-            var record = new TokenCache(token, issuerExpiry.Value - _expiryMargin, _destination);
+            var now = _timeProvider.GetUtcNow();
+            if (issuerExpiry is null || issuerExpiry.Value <= now + _expiryMargin) return;
+            var retainedUntil = issuerExpiry.Value < now + _maximumRetention ? issuerExpiry.Value : now + _maximumRetention;
+            var record = new TokenCache(token, retainedUntil, _destination);
             _storageUnavailable = !storage.TryWrite(JsonSerializer.SerializeToUtf8Bytes(record));
         }
         catch (Exception exception) when (IsStorageFailure(exception))

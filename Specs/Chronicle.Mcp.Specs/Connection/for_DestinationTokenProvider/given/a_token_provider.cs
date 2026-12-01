@@ -21,6 +21,7 @@ public class a_token_provider : Specs.given.a_configuration_directory
     protected string _cachePath;
     protected string _cacheDirectory;
     protected string? _result;
+    protected DateTimeOffset _now;
 
     void Establish()
     {
@@ -35,7 +36,10 @@ public class a_token_provider : Specs.given.a_configuration_directory
         }
 
         _cachePath = Path.Combine(_directory, "entries", "cache.json");
-        _provider = new DestinationTokenProvider(_inner, Destination, OpenStorage);
+        _now = DateTimeOffset.UtcNow;
+        var clock = Substitute.For<TimeProvider>();
+        clock.GetUtcNow().Returns(_ => _now);
+        _provider = new DestinationTokenProvider(_inner, Destination, OpenStorage, clock);
     }
 
     protected static string SignedCredential(string subject, DateTimeOffset expiry)

@@ -62,7 +62,8 @@ static class AdHocEventReader
                 EventSequenceId = eventSequenceId,
                 EventSourceId = eventSourceId,
                 EventTypeIds = eventTypeIds
-            });
+            },
+            cancellationToken);
         var until = QueryResults.Unwrap(tail).SequenceNumber;
         if (until >= EmptySentinel)
         {
@@ -90,7 +91,7 @@ static class AdHocEventReader
             EventSequencePageResponse page;
             try
             {
-                page = QueryResults.Unwrap(await sequences.Page(request));
+                page = QueryResults.Unwrap(await sequences.Page(request, cancellationToken));
             }
             catch (RpcException exception) when (exception.StatusCode == StatusCode.ResourceExhausted && pageSize > 1)
             {

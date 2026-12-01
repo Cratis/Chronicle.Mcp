@@ -17,7 +17,7 @@ public class and_the_inner_provider_reuses_a_credential : given.a_token_provider
     {
         await _provider.GetAccessToken();
         _first = await StoredExpiry();
-        await Task.Delay(1100, TestContext.Current.CancellationToken);
+        _now = _now.AddSeconds(2);
         await _provider.Refresh();
         _second = await StoredExpiry();
     }

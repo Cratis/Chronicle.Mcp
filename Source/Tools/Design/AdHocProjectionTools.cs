@@ -18,6 +18,7 @@ namespace Cratis.Chronicle.Mcp.Tools.Design;
 public static class AdHocProjectionTools
 {
     const int MaxLimit = 1000;
+    const int MaxEventTypeIds = 100;
     const string DefaultEventSequenceId = "event-log";
 
     const string Guidance =
@@ -40,7 +41,7 @@ public static class AdHocProjectionTools
     /// <param name="eventSourceId">An optional event source id to scope to a single instance.</param>
     /// <param name="limit">The maximum number of instances to return. Defaults to 100.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <exception cref="ArgumentException">No event types are selected.</exception>
+    /// <exception cref="ArgumentException">No event types are selected, or more than the supported number.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The limit is outside the supported range.</exception>
     /// <exception cref="InvalidOperationException">The read exceeds its budget.</exception>
     /// <returns>The <see cref="AdHocProjectionResult"/> with the materialized instances.</returns>
@@ -64,6 +65,12 @@ public static class AdHocProjectionTools
             throw new ArgumentException("Select at least one event type to fold; an empty selection would read the whole sequence.", nameof(eventTypes));
         }
 
+        var removalTypes = Split(removedWith);
+        if (foldTypes.Count > MaxEventTypeIds || removalTypes.Count > MaxEventTypeIds)
+        {
+            throw new ArgumentException($"Select at most {MaxEventTypeIds} event types to fold and {MaxEventTypeIds} removedWith event types.", nameof(eventTypes));
+        }
+
         if (limit is < 1 or > MaxLimit)
         {
             throw new ArgumentOutOfRangeException(nameof(limit), limit, $"The limit must be between 1 and {MaxLimit}.");
@@ -71,7 +78,6 @@ public static class AdHocProjectionTools
 
         var resolvedEventStore = configuration.ResolveEventStore(eventStore);
         var resolvedNamespace = configuration.ResolveNamespace(@namespace);
-        var removalTypes = Split(removedWith);
 
         var events = await AdHocEventReader.Read(
             services.Sequences,
