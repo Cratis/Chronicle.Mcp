@@ -14,7 +14,7 @@ public class and_the_storage_is_private : given.a_token_provider
     async Task Because()
     {
         _cancellation = TestContext.Current.CancellationToken;
-        _inner.GetAccessToken(_cancellation).Returns("fresh-token");
+        _inner.GetAccessToken(_cancellation).Returns(FreshToken);
         Directory.Delete(_cacheDirectory);
         await _provider.GetAccessToken(_cancellation);
         using var reader = new DestinationTokenProvider(_inner, Destination, OpenStorage);
@@ -26,7 +26,7 @@ public class and_the_storage_is_private : given.a_token_provider
     }
 
     [Fact(Skip = CachePlatform.RequiresLinux, SkipType = typeof(CachePlatform), SkipUnless = nameof(CachePlatform.IsSupported))]
-    void should_round_trip_the_token() => _result.ShouldEqual("fresh-token");
+    void should_round_trip_the_token() => _result.ShouldEqual(FreshToken);
 
     [Fact(Skip = CachePlatform.RequiresLinux, SkipType = typeof(CachePlatform), SkipUnless = nameof(CachePlatform.IsSupported))]
     void should_authenticate_only_once() => _inner.Received(1).GetAccessToken(_cancellation);

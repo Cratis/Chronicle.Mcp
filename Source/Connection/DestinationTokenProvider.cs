@@ -11,10 +11,12 @@ namespace Cratis.Chronicle.Mcp.Connection;
 /// </summary>
 public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
 {
+    static readonly TimeSpan _expiryMargin = TimeSpan.FromSeconds(60);
     readonly SemaphoreSlim _lock = new(1, 1);
     readonly ITokenProvider _innerProvider;
     readonly string _destination;
     readonly Func<PrivateTokenStorage?> _openStorage;
+    readonly TimeProvider _timeProvider;
     bool _storageUnavailable;
 
     /// <summary>Initializes a destination-bound provider with optional private storage.</summary>
@@ -22,7 +24,7 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
     /// <param name="cachePath">The MCP-owned cache file path.</param>
     /// <param name="destination">The normalized destination.</param>
     public DestinationTokenProvider(ITokenProvider innerProvider, string cachePath, string destination)
-        : this(innerProvider, destination, () => OpenPrivateStorage(cachePath))
+        : this(innerProvider, destination, () => OpenPrivateStorage(cachePath), TimeProvider.System)
     {
     }
 
@@ -30,8 +32,10 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
     /// <param name="innerProvider">The provider authenticating against the configured destination.</param>
     /// <param name="destination">The normalized destination.</param>
     /// <param name="openStorage">Opens private storage or reports that it is unavailable.</param>
-    internal DestinationTokenProvider(ITokenProvider innerProvider, string destination, Func<PrivateTokenStorage?> openStorage)
+    /// <param name="timeProvider">The clock used to judge expiry; the system clock when omitted.</param>
+    internal DestinationTokenProvider(ITokenProvider innerProvider, string destination, Func<PrivateTokenStorage?> openStorage, TimeProvider? timeProvider = null)
     {
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _innerProvider = innerProvider;
         _destination = destination;
         _openStorage = openStorage;
@@ -92,7 +96,8 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
         try
         {
             var cache = JsonSerializer.Deserialize<TokenCache>(bytes);
-            return cache is not null && cache.Destination == _destination && cache.Expiry > DateTimeOffset.UtcNow ? cache.AccessToken : null;
+            var now = _timeProvider.GetUtcNow();
+            return cache is not null && cache.Destination == _destination && cache.Expiry > now && IssuerExpiry.Of(cache.AccessToken) > now ? cache.AccessToken : null;
         }
         catch (JsonException)
         {
@@ -119,7 +124,9 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
         if (_storageUnavailable) return;
         try
         {
-            var record = new TokenCache(token, DateTimeOffset.UtcNow.AddMinutes(55), _destination);
+            var issuerExpiry = IssuerExpiry.Of(token);
+            if (issuerExpiry is null || issuerExpiry.Value - _expiryMargin <= _timeProvider.GetUtcNow()) return;
+            var record = new TokenCache(token, issuerExpiry.Value - _expiryMargin, _destination);
             _storageUnavailable = !storage.TryWrite(JsonSerializer.SerializeToUtf8Bytes(record));
         }
         catch (Exception exception) when (IsStorageFailure(exception))

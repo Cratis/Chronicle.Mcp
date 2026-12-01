@@ -26,5 +26,5 @@ public class and_refresh_fails : given.a_token_provider
     void should_propagate_the_inner_error() => ReferenceEquals(_observed, _failure).ShouldBeTrue();
 
     [Fact(Skip = CachePlatform.RequiresLinux, SkipType = typeof(CachePlatform), SkipUnless = nameof(CachePlatform.IsSupported))]
-    void should_not_reuse_the_invalidated_record() => _result.ShouldEqual("fresh-token");
+    void should_not_reuse_the_invalidated_record() => _result.ShouldEqual(FreshToken);
 }

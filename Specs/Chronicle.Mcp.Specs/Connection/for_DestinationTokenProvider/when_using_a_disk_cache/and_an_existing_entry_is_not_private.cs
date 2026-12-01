@@ -44,7 +44,7 @@ public class and_an_existing_entry_is_not_private : given.a_token_provider
     }
 
     [Fact(Skip = CachePlatform.RequiresLinux, SkipType = typeof(CachePlatform), SkipUnless = nameof(CachePlatform.IsSupported))]
-    void should_use_the_inner_provider_for_get_and_refresh() => _outcomes.ShouldEqual(Enumerable.Repeat("fresh-token/refreshed-token", 6));
+    void should_use_the_inner_provider_for_get_and_refresh() => _outcomes.ShouldEqual(Enumerable.Repeat($"{FreshToken}/{RefreshedToken}", 6));
 
     [Fact(Skip = CachePlatform.RequiresLinux, SkipType = typeof(CachePlatform), SkipUnless = nameof(CachePlatform.IsSupported))]
     void should_leave_existing_entries_and_sentinels_alone() => _unchanged.All(unchanged => unchanged).ShouldBeTrue();
