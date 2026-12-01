@@ -17,7 +17,6 @@ internal sealed record ConformanceSnapshot(ObservationSnapshot Evidence, long? N
     const int PageSize = 500;
     const int ScanLimit = 2000;
     const int ReadAttemptLimit = 256;
-    const int StabilityAttemptLimit = 3;
 
     /// <summary>
     /// Captures target, registry, subscription, and append evidence for a bounded range. The scan is accepted only when the sequence's
@@ -32,23 +31,16 @@ internal sealed record ConformanceSnapshot(ObservationSnapshot Evidence, long? N
     internal static async Task<ConformanceSnapshot> Capture(ConformanceObservations reads, ConformanceScope scope, TimeProvider clock, CancellationToken cancellationToken)
     {
         await reads.CheckTarget();
-        for (var attempt = 0; attempt < StabilityAttemptLimit; attempt++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var opening = await reads.Tail();
-            if (opening.Epoch is not { } epoch) throw new ConformanceReadException(ConformanceReadException.Unverifiable);
-            if (epoch % 2 == 1) continue;
-
-            var snapshot = await CaptureAt(reads, scope, opening.Position, clock, cancellationToken);
-            if ((await reads.Tail()).Epoch == epoch) return snapshot;
-        }
-
-        throw new ConformanceReadException(ConformanceReadException.Unstable);
+        return await ConformanceStability.Settle(
+            reads,
+            clock,
+            opening => CaptureAt(reads, scope, opening, cancellationToken),
+            cancellationToken);
     }
 
-    static async Task<ConformanceSnapshot> CaptureAt(ConformanceObservations reads, ConformanceScope scope, long? tail, TimeProvider clock, CancellationToken cancellationToken)
+    static async Task<ConformanceSnapshot> CaptureAt(ConformanceObservations reads, ConformanceScope scope, (long? Tail, DateTimeOffset CapturedAt) opening, CancellationToken cancellationToken)
     {
-        var capturedAt = clock.GetUtcNow();
+        var (tail, capturedAt) = opening;
         var registered = await reads.Registrations();
         var consumers = await reads.Consumers();
         var start = scope.Positions.From;
@@ -56,15 +48,7 @@ internal sealed record ConformanceSnapshot(ObservationSnapshot Evidence, long? N
         var count = end < start ? 0 : (int)Math.Min(ScanLimit - 1, end - start) + 1;
         var records = await ReadPositions(reads, scope, count, cancellationToken);
         var last = count == 0 ? (long?)null : start + (count - 1);
-        var coverage = new ObservedSequenceCoverage(
-            scope.Sequence,
-            tail is null || start == 0,
-            count == 0 ? null : start,
-            last,
-            tail,
-            [.. Gaps(records, start)],
-            scope.Window.From,
-            scope.Window.To);
+        var coverage = Coverage(scope, tail, records, count);
         var groups = GroupAppends(registered, records).ToArray();
         var snapshot = ObservationSnapshot.Create(
             scope.EventStore,
@@ -77,6 +61,20 @@ internal sealed record ConformanceSnapshot(ObservationSnapshot Evidence, long? N
             consumers,
             capturedAt);
         return last is { } limit && limit < end ? new(snapshot, limit + 1, end) : new(snapshot, null, null);
+    }
+
+    static ObservedSequenceCoverage Coverage(ConformanceScope scope, long? tail, ConformanceAppend?[] records, int count)
+    {
+        var start = scope.Positions.From;
+        return new(
+            scope.Sequence,
+            tail is null || start == 0,
+            count == 0 ? null : start,
+            count == 0 ? null : start + (count - 1),
+            tail,
+            [.. Gaps(records, start)],
+            scope.Window.From,
+            scope.Window.To);
     }
 
     static async Task<ConformanceAppend?[]> ReadPositions(ConformanceObservations reads, ConformanceScope scope, int count, CancellationToken cancellationToken)
@@ -93,7 +91,7 @@ internal sealed record ConformanceSnapshot(ObservationSnapshot Evidence, long? N
             try
             {
                 var page = await reads.Metadata(start, size);
-                RecordPage(positions, page, start, offset, size);
+                RecordPage(positions, page, (start, size), offset);
                 offset += size;
             }
             catch (RpcException exception) when (exception.StatusCode == StatusCode.ResourceExhausted && size > 1)
@@ -106,8 +104,9 @@ internal sealed record ConformanceSnapshot(ObservationSnapshot Evidence, long? N
         return positions.Select(record => record is not null && scope.Includes(record.Occurred) ? record : null).ToArray();
     }
 
-    static void RecordPage(ConformanceAppend?[] positions, ConformanceAppend[] page, long start, int offset, int size)
+    static void RecordPage(ConformanceAppend?[] positions, ConformanceAppend[] page, (long Start, int Size) window, int offset)
     {
+        var (start, size) = window;
         foreach (var record in page)
         {
             if (record.Position < start || record.Position - start >= size) throw new ConformanceReadException(ConformanceReadException.Failed);
