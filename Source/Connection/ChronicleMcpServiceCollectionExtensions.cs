@@ -47,18 +47,19 @@ public static class ChronicleMcpServiceCollectionExtensions
     /// Creates the OAuth provider for the configured Chronicle endpoint.
     /// </summary>
     /// <param name="connectionString">The configured connection.</param>
+    /// <param name="endpoint">Resolves the server address that serves the token endpoint at the time of each exchange.</param>
     /// <param name="contextName">The context used to scope the token cache.</param>
     /// <param name="loggerFactory">The factory for the provider's logger.</param>
     /// <param name="useDiskCache">Whether the connection may use the disk cache.</param>
     /// <returns>The provider owned by the caller.</returns>
-    internal static ITokenProvider CreateOAuthTokenProvider(ChronicleConnectionString connectionString, string contextName, ILoggerFactory loggerFactory, bool useDiskCache)
+    internal static ITokenProvider CreateOAuthTokenProvider(ChronicleConnectionString connectionString, Func<ChronicleServerAddress> endpoint, string contextName, ILoggerFactory loggerFactory, bool useDiskCache)
     {
         // Ownership of the inner provider is transferred to the connection or destination-bound provider, which disposes it.
-        // The token endpoint is derived from the connection's server address (host:port/connect/token),
-        // so there is no separate management-port argument as in earlier Chronicle client releases.
+        // The token endpoint is derived from the server address the connection currently uses (host:port/connect/token),
+        // so it follows failover and SRV resolution instead of staying on the first configured address.
 #pragma warning disable CA2000
         var inner = new OAuthTokenProvider(
-            connectionString.ServerAddress,
+            endpoint,
             connectionString.Username ?? string.Empty,
             connectionString.Password ?? string.Empty,
             connectionString.SkipTlsValidation,
@@ -87,12 +88,13 @@ public static class ChronicleMcpServiceCollectionExtensions
 
         // Ownership of the token provider is transferred to the ChronicleConnection, which disposes it when it is disposed.
 #pragma warning disable CA2000
-        var tokenProvider = CreateTokenProvider(connectionString, configuration.ContextName, loggerFactory, useDiskCache: !audit);
+        var holder = new System.Runtime.CompilerServices.StrongBox<ChronicleConnection?>();
+        var tokenProvider = CreateTokenProvider(connectionString, () => holder.Value?.CurrentServerAddress ?? connectionString.ServerAddress, configuration.ContextName, loggerFactory, useDiskCache: !audit);
 #pragma warning restore CA2000
 
         var connectTimeoutSeconds = int.TryParse(Environment.GetEnvironmentVariable("CHRONICLE_CONNECT_TIMEOUT_SECONDS"), out var timeout) ? timeout : 5;
 
-        return new ChronicleConnection(
+        holder.Value = new ChronicleConnection(
             connectionString,
             connectTimeout: connectTimeoutSeconds,
             maxReceiveMessageSize: audit ? ConformanceConnection.MaxReceiveBytes : null,
@@ -109,12 +111,13 @@ public static class ChronicleMcpServiceCollectionExtensions
             tokenProvider,
             skipCompatibilityCheck: true,
             skipKeepAlive: audit);
+        return holder.Value;
     }
 
-    static ITokenProvider? CreateTokenProvider(ChronicleConnectionString connectionString, string contextName, ILoggerFactory loggerFactory, bool useDiskCache) =>
+    static ITokenProvider? CreateTokenProvider(ChronicleConnectionString connectionString, Func<ChronicleServerAddress> endpoint, string contextName, ILoggerFactory loggerFactory, bool useDiskCache) =>
         connectionString.AuthenticationMode switch
         {
-            AuthenticationMode.ClientCredentials => CreateOAuthTokenProvider(connectionString, contextName, loggerFactory, useDiskCache),
+            AuthenticationMode.ClientCredentials => CreateOAuthTokenProvider(connectionString, endpoint, contextName, loggerFactory, useDiskCache),
             AuthenticationMode.ApiKey when !string.IsNullOrEmpty(connectionString.ApiKey) => new StaticTokenProvider(connectionString.ApiKey),
             _ => null
         };

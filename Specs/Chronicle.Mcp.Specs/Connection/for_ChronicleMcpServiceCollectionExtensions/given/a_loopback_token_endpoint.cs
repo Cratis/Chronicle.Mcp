@@ -21,7 +21,7 @@ public abstract class a_loopback_token_endpoint : Specification
 {
     protected readonly string _dummyToken = string.Concat("not", "-usable");
 
-    protected async Task<Exchange> RequestToken(HttpStatusCode status)
+    protected async Task<Exchange> RequestToken(HttpStatusCode status, bool connectionStartedElsewhere = false)
     {
         var endpointCalls = 0;
         var alternateCalls = 0;
@@ -43,8 +43,10 @@ public abstract class a_loopback_token_endpoint : Specification
             var address = new Uri(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
             var dummyClient = string.Concat("not", "-a-client");
             var dummySecret = string.Concat("not", "-a-secret");
-            var connection = new ChronicleConnectionString($"chronicle://{dummyClient}:{dummySecret}@{address.Authority}?skipTlsValidation=true");
-            var provider = ChronicleMcpServiceCollectionExtensions.CreateOAuthTokenProvider(connection, "spec", NullLoggerFactory.Instance, useDiskCache: false);
+            var configured = connectionStartedElsewhere ? "unreachable.invalid:35000" : address.Authority;
+            var connection = new ChronicleConnectionString($"chronicle://{dummyClient}:{dummySecret}@{configured}?skipTlsValidation=true");
+            var current = new ChronicleServerAddress(address.Host, address.Port);
+            var provider = ChronicleMcpServiceCollectionExtensions.CreateOAuthTokenProvider(connection, () => connectionStartedElsewhere ? current : connection.ServerAddress, "spec", NullLoggerFactory.Instance, useDiskCache: false);
             using var cleanup = provider as IDisposable;
             var error = await Catch.Exception(async () => token = await provider.GetAccessToken(deadline.Token));
             return new(token, (error as HttpRequestException)?.StatusCode, endpointCalls, alternateCalls);
