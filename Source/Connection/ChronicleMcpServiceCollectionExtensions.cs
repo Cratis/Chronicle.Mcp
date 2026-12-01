@@ -97,13 +97,14 @@ public static class ChronicleMcpServiceCollectionExtensions
         var tokenProvider = CreateTokenProvider(connectionString, () => holder.Value?.CurrentServerAddress ?? connectionString.ServerAddress, configuration.ContextName, loggerFactory, useDiskCache: !audit);
 #pragma warning restore CA2000
 
+        var limits = ChronicleConnectionLimits.For(audit);
         var connectTimeoutSeconds = int.TryParse(Environment.GetEnvironmentVariable("CHRONICLE_CONNECT_TIMEOUT_SECONDS"), out var timeout) ? timeout : 5;
 
         holder.Value = new ChronicleConnection(
             connectionString,
             connectTimeout: connectTimeoutSeconds,
-            maxReceiveMessageSize: audit ? ConformanceConnection.MaxReceiveBytes : null,
-            maxSendMessageSize: null,
+            maxReceiveMessageSize: limits.MaxReceiveBytes,
+            maxSendMessageSize: limits.MaxSendBytes,
             new ConnectionLifecycle(loggerFactory.CreateLogger<ConnectionLifecycle>()),
             new Tasks.TaskFactory(),
             correlationIdAccessor,
@@ -115,7 +116,7 @@ public static class ChronicleMcpServiceCollectionExtensions
             connectionString.CertificatePassword,
             tokenProvider,
             skipCompatibilityCheck: true,
-            skipKeepAlive: audit);
+            skipKeepAlive: limits.SkipKeepAlive);
         return holder.Value;
     }
 
