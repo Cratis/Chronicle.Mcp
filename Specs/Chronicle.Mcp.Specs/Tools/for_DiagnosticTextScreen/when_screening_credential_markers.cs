@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.Json;
 using Cratis.Chronicle.Contracts.Observation;
 using Cratis.Chronicle.Mcp.Specs.Tools.for_FailedPartitionTools.given;
 using Cratis.Chronicle.Mcp.Tools;
@@ -65,7 +66,22 @@ public class when_screening_credential_markers : a_failed_partition_query
         "Cookie: session=synthetic-marker",
         "Set-Cookie: session=synthetic-marker",
         "redis://:pass@host",
-        "scheme://user:pass@host"
+        "scheme://user:pass@host",
+        SignedDiagnosticFixture.Url("?", "s", "ig"),
+        SignedDiagnosticFixture.Url("?mode=fixture&", "SIGN", "ATURE", string.Empty),
+        SignedDiagnosticFixture.Url("?mode=fixture&amp;", "X-AmZ-", "Signature", "x"),
+        SignedDiagnosticFixture.Url("?", "%73%69", "%67"),
+        SignedDiagnosticFixture.Url("?mode=fixture&", "x%2Dgoog-", "signature"),
+        SignedDiagnosticFixture.Url("/report(final).csv?mode=fixture&", "s", "ig"),
+        SignedDiagnosticFixture.Url("/author's-report.csv?mode=fixture&", "s", "ig"),
+        SignedDiagnosticFixture.Url("/my report.csv?mode=fixture&", "s", "ig"),
+        SignedDiagnosticFixture.Url("/report{final}.csv?mode=fixture&", "s", "ig"),
+        SignedDiagnosticFixture.Url("/report<\"final\">`draft`.csv?mode=fixture&", "s", "ig"),
+        SignedDiagnosticFixture.Host + "?mode=fixture#summary," + SignedDiagnosticFixture.Url("?", "s", "ig"),
+        JsonSerializer.Serialize(SignedDiagnosticFixture.Url("?mode=fixture&", "s", "ig")),
+        SignedDiagnosticFixture.Url("?mode=fixture&", "s", "ig").Replace("/", "\\/", StringComparison.Ordinal),
+        SignedDiagnosticFixture.Host + "?mode=fixture%26%73%69%67%3D" + SignedDiagnosticFixture.Value,
+        SignedDiagnosticFixture.LongStack()
     ];
     static readonly string[] _prose =
     [
@@ -86,7 +102,16 @@ public class when_screening_credential_markers : a_failed_partition_query
         "https://example.invalid:443/users/member@example.invalid",
         "https://example.invalid:443?member=sample@example.invalid",
         "https://example.invalid:443#member@example.invalid",
-        "https://sample@example.invalid"
+        "https://sample@example.invalid",
+        SignedDiagnosticFixture.Host,
+        SignedDiagnosticFixture.Url("/author's-report(final).csv?", "de", "sign"),
+        SignedDiagnosticFixture.Url("?", "de", "sign"),
+        SignedDiagnosticFixture.Url("?mode=fixture&", "sig", "nal"),
+        SignedDiagnosticFixture.Url("?", "s", "v"),
+        SignedDiagnosticFixture.Url("#?", "s", "ig"),
+        SignedDiagnosticFixture.Url("?", "not-", "signature"),
+        "a standalone question about " + string.Concat("?s", "ig", "=example"),
+        SignedDiagnosticFixture.Host + "\r\n" + string.Concat("?s", "ig", "=example")
     ];
 
     FailedPartitionDescriptor[] _rows;

@@ -21,6 +21,8 @@ internal sealed partial class DiagnosticTextScreen
         "sharedaccesssignature", "credential", "credentials", "authorization", "cookie"
     ];
 
+    static readonly string[] _signatureKeys = ["sig", "signature", "x-amz-signature", "x-goog-signature"];
+
     /// <summary>
     /// Gets whether any text screened by this instance was withheld.
     /// </summary>
@@ -33,6 +35,11 @@ internal sealed partial class DiagnosticTextScreen
         """\bbearer\s+[A-Za-z0-9._~+/=-]{16,}|://[^\s/?#@]*:[^\s/?#@]+@|-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex StandaloneCredentialMarker { get; }
+
+    [GeneratedRegex(
+        """\b[a-z][a-z0-9+.-]*:(?://|\\/\\/)|[?#\r\n]|&(?:amp;)?|\\u0026|%26""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex UrlMarker { get; }
 
     /// <summary>
     /// Screens one complete diagnostic field before any clipping.
@@ -48,7 +55,77 @@ internal sealed partial class DiagnosticTextScreen
     }
 
     static bool ContainsCredentialMarker(string text) =>
-        StandaloneCredentialMarker.IsMatch(text) || CandidateAssignment.Matches(text).Any(HasCredentialKey);
+        StandaloneCredentialMarker.IsMatch(text) || HasSignedUrl(text) || CandidateAssignment.Matches(text).Any(HasCredentialKey);
+
+    static bool HasSignedUrl(ReadOnlySpan<char> text)
+    {
+        // Rendered paths can contain spaces or punctuation. Only a fragment, line break,
+        // or another scheme changes which part of the line is eligible for parameter scanning.
+        var scanning = false;
+        foreach (var match in UrlMarker.EnumerateMatches(text))
+        {
+            switch (text[match.Index])
+            {
+                case '#' or '\r' or '\n':
+                    scanning = false;
+                    break;
+                case '?' or '&' or '\\' or '%':
+                    if (scanning && HasSignatureAssignment(text[(match.Index + match.Length)..])) return true;
+                    break;
+                default:
+                    scanning = true;
+                    break;
+            }
+        }
+
+        return false;
+    }
+
+    static bool HasSignatureAssignment(ReadOnlySpan<char> input)
+    {
+        Span<char> key = stackalloc char[16]; // Length of x-goog-signature.
+        var length = 0;
+        while (!input.IsEmpty && TryReadAscii(ref input, out var character))
+        {
+            if (character == '=') return MatchesSignatureKey(key[..length]);
+            if (length == key.Length) return false;
+            key[length++] = char.ToLowerInvariant(character);
+        }
+
+        return false;
+    }
+
+    static bool MatchesSignatureKey(ReadOnlySpan<char> key)
+    {
+        foreach (var signatureKey in _signatureKeys)
+        {
+            if (key.Equals(signatureKey, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
+
+    static bool TryReadAscii(ref ReadOnlySpan<char> input, out char character)
+    {
+        character = input[0];
+        input = input[1..];
+        if (character != '%') return character <= 0x7f;
+        if (input.Length < 2) return false;
+        var high = HexValue(input[0]);
+        var low = HexValue(input[1]);
+        if (high is < 0 or > 7 || low < 0) return false;
+        input = input[2..];
+        character = (char)((high << 4) | low);
+        return true;
+    }
+
+    static int HexValue(char digit) => digit switch
+    {
+        >= '0' and <= '9' => digit - '0',
+        >= 'a' and <= 'f' => digit - 'a' + 10,
+        >= 'A' and <= 'F' => digit - 'A' + 10,
+        _ => -1
+    };
 
     static bool HasCredentialKey(Match assignment)
     {

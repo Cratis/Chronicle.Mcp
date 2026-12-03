@@ -8,5 +8,5 @@ public class when_cache_has_expired : given.a_token_provider
     void Establish() => Cache(Destination, DateTimeOffset.UtcNow.AddMinutes(-1));
     async Task Because() => _result = await _provider.GetAccessToken();
 
-    [Fact] void should_acquire_a_fresh_token() => _result.ShouldEqual("fresh-token");
+    [Fact(Skip = CachePlatform.RequiresLinux, SkipType = typeof(CachePlatform), SkipUnless = nameof(CachePlatform.IsSupported))] void should_acquire_a_fresh_token() => _result.ShouldEqual("fresh-token");
 }

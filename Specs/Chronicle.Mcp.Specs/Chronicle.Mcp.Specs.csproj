@@ -17,6 +17,7 @@
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
     </ItemGroup>
     <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <ProjectReference Include="../../Source/Chronicle.Mcp.csproj" />
     </ItemGroup>
 </Project>

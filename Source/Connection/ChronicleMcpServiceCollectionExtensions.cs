@@ -43,6 +43,38 @@ public static class ChronicleMcpServiceCollectionExtensions
         return services.AddCratisChronicleServices();
     }
 
+    /// <summary>
+    /// Creates the OAuth provider for the configured Chronicle endpoint.
+    /// </summary>
+    /// <param name="connectionString">The configured connection.</param>
+    /// <param name="contextName">The context used to scope the token cache.</param>
+    /// <param name="loggerFactory">The factory for the provider's logger.</param>
+    /// <param name="useDiskCache">Whether the connection may use the disk cache.</param>
+    /// <returns>The provider owned by the caller.</returns>
+    internal static ITokenProvider CreateOAuthTokenProvider(ChronicleConnectionString connectionString, string contextName, ILoggerFactory loggerFactory, bool useDiskCache)
+    {
+        // Ownership of the inner provider is transferred to the connection or destination-bound provider, which disposes it.
+        // The token endpoint is derived from the connection's server address (host:port/connect/token),
+        // so there is no separate management-port argument as in earlier Chronicle client releases.
+#pragma warning disable CA2000
+        var inner = new OAuthTokenProvider(
+            connectionString.ServerAddress,
+            connectionString.Username ?? string.Empty,
+            connectionString.Password ?? string.Empty,
+            connectionString.SkipTlsValidation,
+            loggerFactory.CreateLogger<OAuthTokenProvider>());
+#pragma warning restore CA2000
+
+        if (!useDiskCache || !ChronicleDestination.IsFixed(connectionString))
+        {
+            return inner;
+        }
+
+        var destination = ChronicleDestination.ForTokenCache(connectionString);
+        var cachePath = McpTokenCache.GetPath(destination, contextName, connectionString.Username ?? string.Empty);
+        return new DestinationTokenProvider(inner, cachePath, destination);
+    }
+
     static ChronicleConnection CreateConnection(IServiceProvider serviceProvider, bool audit)
     {
         var configuration = serviceProvider.GetRequiredService<ChronicleConnectionConfiguration>();
@@ -86,28 +118,4 @@ public static class ChronicleMcpServiceCollectionExtensions
             AuthenticationMode.ApiKey when !string.IsNullOrEmpty(connectionString.ApiKey) => new StaticTokenProvider(connectionString.ApiKey),
             _ => null
         };
-
-    static ITokenProvider CreateOAuthTokenProvider(ChronicleConnectionString connectionString, string contextName, ILoggerFactory loggerFactory, bool useDiskCache)
-    {
-        // Ownership of the inner provider is transferred to the connection or destination-bound provider, which disposes it.
-        // The token endpoint is derived from the connection's server address (host:port/connect/token),
-        // so there is no separate management-port argument as in earlier Chronicle client releases.
-#pragma warning disable CA2000
-        var inner = new OAuthTokenProvider(
-            connectionString.ServerAddress,
-            connectionString.Username ?? string.Empty,
-            connectionString.Password ?? string.Empty,
-            connectionString.SkipTlsValidation,
-            loggerFactory.CreateLogger<OAuthTokenProvider>());
-#pragma warning restore CA2000
-
-        if (!useDiskCache || !ChronicleDestination.IsFixed(connectionString))
-        {
-            return inner;
-        }
-
-        var destination = ChronicleDestination.ForTokenCache(connectionString);
-        var cachePath = McpTokenCache.GetPath(destination, contextName, connectionString.Username ?? string.Empty);
-        return new DestinationTokenProvider(inner, cachePath, destination);
-    }
 }

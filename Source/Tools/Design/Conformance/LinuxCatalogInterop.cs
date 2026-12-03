@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Runtime.InteropServices;
+using Cratis.Chronicle.Mcp.Connection;
 using Microsoft.Win32.SafeHandles;
 
 namespace Cratis.Chronicle.Mcp.Tools.Design.Conformance;
@@ -15,25 +16,20 @@ internal static partial class LinuxCatalogInterop
     const int Interrupted = 4;
     const int MaxAttempts = 4;
 
-    /// <summary>AT_EMPTY_PATH from linux/fcntl.h.</summary>
-    const int EmptyPath = 0x1000;
-
-    /// <summary>STATX_TYPE | STATX_SIZE from linux/stat.h.</summary>
-    const uint TypeAndSize = 0x0201;
-    const ushort FileType = 0xf000;
-    const ushort Regular = 0x8000;
+    /// <summary>O_PATH and O_CLOEXEC for metadata-only lookups.</summary>
+    const int DocumentMetadata = 0x200000 | 0x80000;
 
     /// <summary>Gets the exact native open flags for the supported Linux ABIs.</summary>
     /// <returns>The flags or null when confinement is not supported.</returns>
-    internal static OpenFlags? GetFlags() => !OperatingSystem.IsLinux() || !Environment.Is64BitProcess ? null : RuntimeInformation.OSArchitecture switch
+    internal static OpenFlags? GetFlags() => !LinuxFileHandles.IsSupported ? null : RuntimeInformation.ProcessArchitecture switch
     {
-        // O_DIRECTORY | O_PATH | O_CLOEXEC; O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+        // O_DIRECTORY | O_PATH | O_CLOEXEC; O_PATH | O_CLOEXEC;
         // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS for both, plus RESOLVE_NO_XDEV for documents (linux/openat2.h).
         // x64: asm-generic/fcntl.h and arch/x86/entry/syscalls/syscall_64.tbl.
-        Architecture.X64 => new(437, 0x10000 | 0x200000 | 0x80000, 0 | 0x800 | 0x100 | 0x80000, 0x08 | 0x04, 0x08 | 0x04 | 0x01),
+        Architecture.X64 => new(437, 0x10000 | 0x200000 | 0x80000, DocumentMetadata, 0x08 | 0x04, 0x08 | 0x04 | 0x01),
 
         // arm64: arch/arm64/include/uapi/asm/fcntl.h, asm-generic/{fcntl,unistd}.h.
-        Architecture.Arm64 => new(437, 0x4000 | 0x200000 | 0x80000, 0 | 0x800 | 0x100 | 0x80000, 0x08 | 0x04, 0x08 | 0x04 | 0x01),
+        Architecture.Arm64 => new(437, 0x4000 | 0x200000 | 0x80000, DocumentMetadata, 0x08 | 0x04, 0x08 | 0x04 | 0x01),
         _ => null
     };
 
@@ -54,21 +50,21 @@ internal static partial class LinuxCatalogInterop
     /// <param name="flags">The native open options.</param>
     /// <param name="root">The pinned root directory.</param>
     /// <param name="relative">The validated relative document path.</param>
-    /// <returns>The owned document handle on success, or the native failure code.</returns>
+    /// <returns>The owned metadata-only handle on success, or the native failure code.</returns>
     internal static (SafeFileHandle? Handle, int Error) OpenDocument(OpenFlags flags, SafeFileHandle root, string relative) =>
         OpenRelative(flags.OpenAt2, root, relative, flags.Document, flags.ResolveDocument);
 
-    /// <summary>Verifies that the opened descriptor is regular and has an available size.</summary>
-    /// <param name="fd">The opened file descriptor.</param>
-    /// <param name="size">The file size when verified.</param>
-    /// <returns>Whether both type and size could be verified.</returns>
-    internal static bool TryGetRegularSize(SafeFileHandle fd, out ulong size)
-    {
-        StatxData data = default;
-        var result = Retry(() => Capture(Statx(fd, string.Empty, EmptyPath, TypeAndSize, out data)));
-        size = data.Size;
-        return result.Value == 0 && (data.Mask & TypeAndSize) == TypeAndSize && (data.Mode & FileType) == Regular;
-    }
+    /// <summary>Verifies a pinned document's type, length and inode identity before any read open.</summary>
+    /// <param name="document">The metadata-only descriptor.</param>
+    /// <returns>The verified regular-file metadata or null on refusal.</returns>
+    internal static FileMetadata? InspectDocument(SafeFileHandle document) =>
+        LinuxFileHandles.Inspect(document) is { Type: LinuxFileHandles.RegularFile } metadata ? metadata : null;
+
+    /// <summary>Opens the verified inode for reading without resolving its catalog name again.</summary>
+    /// <param name="document">The metadata-only descriptor.</param>
+    /// <param name="identity">The verified identity.</param>
+    /// <returns>The owned readable descriptor or null on refusal.</returns>
+    internal static SafeFileHandle? ReopenDocument(SafeFileHandle document, FileIdentity identity) => LinuxFileHandles.ReopenRegular(document, identity);
 
     /// <summary>Reads at most the supplied buffer length from the verified descriptor.</summary>
     /// <param name="fd">The verified file descriptor.</param>
@@ -117,10 +113,6 @@ internal static partial class LinuxCatalogInterop
     private static partial nint Syscall(nint number, SafeFileHandle directory, string path, in OpenHow how, nuint size);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int Statx(SafeFileHandle fd, string path, int flags, uint mask, out StatxData data);
-
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     [LibraryImport("libc", EntryPoint = "read", SetLastError = true)]
     private static partial nint Read(SafeFileHandle fd, nint buffer, nuint count);
 
@@ -139,19 +131,5 @@ internal static partial class LinuxCatalogInterop
         public ulong Flags;
         public ulong Mode;
         public ulong Resolve;
-    }
-
-    /// <summary>The fixed linux/stat.h layout shared by both supported ABIs.</summary>
-    [StructLayout(LayoutKind.Explicit, Size = 256)]
-    struct StatxData
-    {
-        [FieldOffset(0)]
-        public uint Mask;
-
-        [FieldOffset(28)]
-        public ushort Mode;
-
-        [FieldOffset(40)]
-        public ulong Size;
     }
 }
