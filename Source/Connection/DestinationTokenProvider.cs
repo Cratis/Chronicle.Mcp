@@ -19,6 +19,8 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
     readonly Func<PrivateTokenStorage?> _openStorage;
     readonly TimeProvider _timeProvider;
     bool _storageUnavailable;
+    string? _retainedToken;
+    DateTimeOffset _retainedUntil;
 
     /// <summary>Initializes a destination-bound provider with optional private storage.</summary>
     /// <param name="innerProvider">The provider authenticating against the configured destination.</param>
@@ -129,7 +131,7 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
             var issuerExpiry = IssuerExpiry.Of(token);
             var now = _timeProvider.GetUtcNow();
             if (issuerExpiry is null || issuerExpiry.Value <= now + _expiryMargin) return;
-            var retainedUntil = issuerExpiry.Value < now + _maximumRetention ? issuerExpiry.Value : now + _maximumRetention;
+            var retainedUntil = RetentionDeadline(token, issuerExpiry.Value, now);
             var record = new TokenCache(token, retainedUntil, _destination);
             _storageUnavailable = !storage.TryWrite(JsonSerializer.SerializeToUtf8Bytes(record));
         }
@@ -137,6 +139,17 @@ public sealed class DestinationTokenProvider : ITokenProvider, IDisposable
         {
             _storageUnavailable = true;
         }
+    }
+
+    DateTimeOffset RetentionDeadline(string token, DateTimeOffset issuerExpiry, DateTimeOffset now)
+    {
+        if (token != _retainedToken)
+        {
+            _retainedToken = token;
+            _retainedUntil = issuerExpiry < now + _maximumRetention ? issuerExpiry : now + _maximumRetention;
+        }
+
+        return _retainedUntil;
     }
 
     T? DisableStorage<T>()
