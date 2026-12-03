@@ -12,8 +12,9 @@ Given the event types involved, the tool reads their matching events from the ev
 ## Honest limits
 
 - The folding is AutoMap-shaped: top-level properties merge by name, last write wins. Joins, children collections, and computed values are projection-engine territory — reach for a real projection when you need them.
-- Every matching event is read from the sequence on each call. Use it for exploration and spot checks, not as a serving layer for production queries.
-- `limit` caps returned instances after the fold; it does not cap fetched events or query cost. Choose the intended event store, namespace, sequence, event types, and, when appropriate, a single `eventSourceId` before running. Confirm that reading those events is authorized and that the output can be shared.
+- Matching events are read in pages of 500 up to the sequence tail captured when the call starts, on each call. Use it for exploration and spot checks, not as a serving layer for production queries.
+- The read is bounded to 10,000 events and 8 MiB of event content. Beyond either budget the tool declines with an error rather than folding a partial history; narrow the projection with an `eventSourceId` or fewer event types and retry. A server that cannot page events is declined the same way.
+- `eventTypes` must select at least one event type; an empty selection is rejected rather than reading the whole sequence. At most 100 event types may be given for each of `eventTypes` and `removedWith`; more is rejected. `limit` (1 to 1,000) caps returned instances after the fold. Choose the intended event store, namespace, sequence, event types, and, when appropriate, a single `eventSourceId` before running. Confirm that reading those events is authorized and that the output can be shared.
 
 ## The natural-language flow
 
@@ -30,13 +31,13 @@ The `query_system` prompt packages exactly this flow: give it the natural-langua
 
 | Parameter | Required | Description |
 | --------- | -------- | ----------- |
-| `eventTypes` | yes | Comma-separated event type ids to fold. |
+| `eventTypes` | yes | Comma-separated event type ids to fold. At least one is required. |
 | `removedWith` | no | Comma-separated event type ids that remove an instance. |
 | `eventStore` | no | The event store. Defaults to the configured event store. |
 | `namespace` | no | The namespace. Defaults to the configured namespace. |
 | `eventSequenceId` | no | The event sequence to read from. Defaults to `event-log`. |
 | `eventSourceId` | no | Scope to a single instance. |
-| `limit` | no | Maximum instances returned. Defaults to 100. |
+| `limit` | no | Maximum instances returned, 1 to 1,000. Defaults to 100. |
 
 ## What it returns
 

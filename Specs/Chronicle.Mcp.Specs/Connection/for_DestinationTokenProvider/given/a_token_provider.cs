@@ -12,17 +12,22 @@ public class a_token_provider : Specs.given.a_configuration_directory
     protected const UnixFileMode DirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     protected const UnixFileMode FileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     protected const string Destination = "server.example:35000";
+    protected static readonly DateTimeOffset IssuerExpiryTime = DateTimeOffset.UtcNow.AddHours(2);
+    protected static readonly string FreshToken = SignedCredential("fresh", IssuerExpiryTime);
+    protected static readonly string CachedToken = SignedCredential("cached", IssuerExpiryTime);
+    protected static readonly string RefreshedToken = SignedCredential("refreshed", IssuerExpiryTime);
     protected ITokenProvider _inner;
     protected DestinationTokenProvider _provider;
     protected string _cachePath;
     protected string _cacheDirectory;
     protected string? _result;
+    protected DateTimeOffset _now;
 
     void Establish()
     {
         _inner = Substitute.For<ITokenProvider>();
-        _inner.GetAccessToken().Returns("fresh-token");
-        _inner.Refresh().Returns("refreshed-token");
+        _inner.GetAccessToken().Returns(FreshToken);
+        _inner.Refresh().Returns(RefreshedToken);
         if (OperatingSystem.IsLinux())
         {
             File.SetUnixFileMode(_directory, DirectoryMode);
@@ -31,13 +36,22 @@ public class a_token_provider : Specs.given.a_configuration_directory
         }
 
         _cachePath = Path.Combine(_directory, "entries", "cache.json");
-        _provider = new DestinationTokenProvider(_inner, Destination, OpenStorage);
+        _now = DateTimeOffset.UtcNow;
+        var clock = Substitute.For<TimeProvider>();
+        clock.GetUtcNow().Returns(_ => _now);
+        _provider = new DestinationTokenProvider(_inner, Destination, OpenStorage, clock);
     }
 
-    protected void Cache(string? destination, DateTimeOffset? expiry = null) =>
+    protected static string SignedCredential(string subject, DateTimeOffset expiry)
+    {
+        static string Encode(string json) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return $"{Encode("{\"alg\":\"none\"}")}.{Encode($"{{\"sub\":\"{subject}\",\"exp\":{expiry.ToUnixTimeSeconds()}}}")}.fixture";
+    }
+
+    protected void Cache(string? destination, DateTimeOffset? expiry = null, string? accessToken = null) =>
         WriteFixture(JsonSerializer.Serialize(new
         {
-            AccessToken = "cached-token",
+            AccessToken = accessToken ?? CachedToken,
             Expiry = expiry ?? DateTimeOffset.UtcNow.AddHours(1),
             Destination = destination
         }));

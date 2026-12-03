@@ -21,15 +21,13 @@ public abstract class a_loopback_token_endpoint : Specification
 {
     protected readonly string _dummyToken = string.Concat("not", "-usable");
 
-    protected async Task<Exchange> RequestToken(HttpStatusCode status)
+    protected async Task<Exchange> RequestToken(HttpStatusCode status, bool connectionStartedElsewhere = false, ServerTrust trust = ServerTrust.SelfSignedAndSkipped)
     {
         var endpointCalls = 0;
         var alternateCalls = 0;
         string? token = null;
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        var now = DateTimeOffset.UtcNow;
-        using var certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddMinutes(5));
+        using var server = new ServerCertificate(trust != ServerTrust.SelfSignedAndSkipped);
+        var certificate = server.Certificate;
         using var host = new HostBuilder()
             .ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureWebHost(web => web
@@ -43,8 +41,16 @@ public abstract class a_loopback_token_endpoint : Specification
             var address = new Uri(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
             var dummyClient = string.Concat("not", "-a-client");
             var dummySecret = string.Concat("not", "-a-secret");
-            var connection = new ChronicleConnectionString($"chronicle://{dummyClient}:{dummySecret}@{address.Authority}?skipTlsValidation=true");
-            var provider = ChronicleMcpServiceCollectionExtensions.CreateOAuthTokenProvider(connection, "spec", NullLoggerFactory.Instance, useDiskCache: false);
+            var tlsOptions = trust switch
+            {
+                ServerTrust.SelfSignedAndSkipped => "skipTlsValidation=true",
+                ServerTrust.IssuedByConfiguredAuthority => $"skipTlsValidation=false&caCertificatePath={server.AuthorityPath}",
+                _ => "skipTlsValidation=false"
+            };
+            var configured = connectionStartedElsewhere ? "unreachable.invalid:35000" : address.Authority;
+            var connection = new ChronicleConnectionString($"chronicle://{dummyClient}:{dummySecret}@{configured}?{tlsOptions}");
+            var current = new ChronicleServerAddress(address.Host, address.Port);
+            var provider = ChronicleMcpServiceCollectionExtensions.CreateOAuthTokenProvider(connection, () => connectionStartedElsewhere ? current : connection.ServerAddress, "spec", NullLoggerFactory.Instance, useDiskCache: false);
             using var cleanup = provider as IDisposable;
             var error = await Catch.Exception(async () => token = await provider.GetAccessToken(deadline.Token));
             return new(token, (error as HttpRequestException)?.StatusCode, endpointCalls, alternateCalls);
@@ -80,6 +86,13 @@ public abstract class a_loopback_token_endpoint : Specification
 
             return Task.CompletedTask;
         }
+    }
+
+    protected enum ServerTrust
+    {
+        SelfSignedAndSkipped = 0,
+        IssuedByConfiguredAuthority = 1,
+        IssuedByUnconfiguredAuthority = 2
     }
 
     protected sealed record Exchange(string? Token, HttpStatusCode? FailureStatus, int EndpointCalls, int AlternateCalls);
