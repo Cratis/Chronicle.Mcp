@@ -1,6 +1,6 @@
 ---
 title: Audit Screenplay conformance
-description: Compare an inline Screenplay model with bounded Chronicle metadata from a single sequence.
+description: Compare an inline Screenplay model with bounded Chronicle metadata from a single sequence to check that the model and the event store still agree.
 ---
 
 # Audit Screenplay conformance
