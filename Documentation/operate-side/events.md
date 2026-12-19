@@ -32,6 +32,8 @@ Use it to read what actually happened — for a whole sequence, a range, or a si
 
 The tail is the highest used sequence number, not a total count of events — gaps can exist. Use it to gauge how far a sequence has progressed, for example when checking whether an observer has caught up.
 
+It accepts `eventSequenceId` (default `event-log`) plus the same optional `eventType` and `eventSourceId` filters as `get_events` to narrow the tail request; a generation suffix such as `+1` on an event type is ignored. `eventStore` and `namespace` default to the configured values.
+
 ## Narrating history
 
 `get_events` returns raw events. To turn one event source's history into a "what happened and why" narrative — following correlation and causation — use the design-time [causal trace](../design-time/causal-trace.md) tool instead.
