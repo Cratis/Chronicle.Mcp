@@ -1,3 +1,5 @@
+First, read the shared rules at `.cratis/ai/rules/general.md` from the repository root.
+
 # Chronicle.Mcp — project context
 
 The Chronicle MCP server — exposes Chronicle's operate-side and design-time
