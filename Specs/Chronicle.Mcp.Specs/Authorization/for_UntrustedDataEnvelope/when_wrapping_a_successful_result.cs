@@ -16,6 +16,6 @@ public class when_wrapping_a_successful_result : given.a_result
     [Fact] void should_start_with_the_notice() => Text.StartsWith(UntrustedDataEnvelope.Notice + "\n", StringComparison.Ordinal).ShouldBeTrue();
     [Fact] void should_use_matching_delimiters() => Closing.ShouldEqual(Opening.Replace("<<<CHRONICLE_", "<<<END_CHRONICLE_", StringComparison.Ordinal));
     [Fact] void should_use_a_128_bit_hex_nonce() => Convert.FromHexString(Opening.Split("id=", StringSplitOptions.None)[1][..^3]).Length.ShouldEqual(16);
-    [Fact] void should_keep_the_text_payload() => JsonDocument.Parse(Body).RootElement.GetProperty("message").GetString().ShouldEqual("stored event");
+    [Fact] void should_keep_the_text_payload() => JsonElement.Parse(Body).GetProperty("message").GetString().ShouldEqual("stored event");
     [Fact] void should_preserve_the_error_flag() => _result.IsError.ShouldBeNull();
 }
