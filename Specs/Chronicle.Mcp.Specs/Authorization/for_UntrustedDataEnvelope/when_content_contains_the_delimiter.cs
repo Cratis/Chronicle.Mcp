@@ -21,7 +21,7 @@ public class when_content_contains_the_delimiter : given.a_result
     [Fact] void should_have_only_one_closing_marker() => Text.Split("<<<END_CHRONICLE_UNTRUSTED_DATA", StringSplitOptions.None).Length.ShouldEqual(2);
     [Fact] void should_end_with_the_closing_marker() => Text.EndsWith(Closing, StringComparison.Ordinal).ShouldBeTrue();
     [Fact] void should_escape_the_body() => Body.ShouldNotContain("<<<");
-    [Fact] void should_round_trip_the_hostile_data() => JsonDocument.Parse(Body).RootElement.GetProperty("content").GetString().ShouldEqual(Hostile);
+    [Fact] void should_round_trip_the_hostile_data() => JsonElement.Parse(Body).GetProperty("content").GetString().ShouldEqual(Hostile);
     [Fact] void should_keep_instructions_only_in_the_payload() => Envelope.GetProperty("content").GetProperty("content").GetString().ShouldEqual(Hostile);
     [Fact] void should_have_only_the_envelope_at_the_top_level() => _result.StructuredContent!.Value.EnumerateObject().Select(property => property.Name).ShouldContainOnly("untrustedData");
 }
